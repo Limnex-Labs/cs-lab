@@ -80,13 +80,21 @@
 - **WHEN** 大容量且指针接近末尾时读队尾或反向移动
 - **THEN** 独立测试 cap=INT_MAX 的 0、1、末下标分别回退到 cap-1、0、cap-2，循环队列与 deque 回绕顺序不变。
 
+#### Scenario: AUD-038 同页提示与可执行示例一致
+- **WHEN** 检查循环队列专题的 C++ 提示、Python 移植说明和易错点（linear.bundle.js 基准 1070、1148、1203 行）
+- **THEN** 同步改正这三处运行时提示，C++ 以 idx == 0 ? cap - 1 : idx - 1 回退，解释有符号加法可能溢出，保留 Python 正容量取模说明。不再把先加 cap 写成普遍安全的做法。不改纯文档、讲解文件或 AUD-043。
+
 ### Requirement: AUD-039 Python 队列允许无效容量
 
-系统 SHALL 三类构造统一要求正整数。
+系统 SHALL 对 NaiveArrayQueue、CircularQueue 和 CircularDeque 的容量要求正整数，显式排除 bool，禁止隐式转换。
 
 #### Scenario: AUD-039 示例边界
 - **WHEN** 分别构造负容量顺序、循环、双端队列后写入
 - **THEN** 分别拒绝 -1 和 0，容量 1 的满空行为符合各自约定。
+
+#### Scenario: AUD-039 类型边界
+- **WHEN** 分别给三个构造器传入 True、False、1.0、1.5、"1"、None、0、-1 和整数 1
+- **THEN** 前六项在分配前抛 TypeError，0 和 -1 抛 ValueError。整数 1 可正常构造、写入单项并读出，不得将浮点数或布尔值转换为容量。
 
 ### Requirement: AUD-040 顺序队列混淆真满与假溢出
 
