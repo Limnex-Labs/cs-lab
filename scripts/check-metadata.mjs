@@ -278,9 +278,53 @@ function checkMatrices(data, strict, errors) {
   }
 }
 
+function checkEntry({ entryHtml, entryScripts, resourceExists }, errors) {
+  const html = (entryHtml || '').replace(/<!--[\s\S]*?-->/g, '');
+  function attr(tag, key) {
+    return tag.match(new RegExp('\\s' + key + '\\s*=\\s*(["\\x27])([^"\\x27]*)\\1','i'))?.[2]?.replace(/^\.\//,'');
+  }
+  const scripts = (html.match(/<script\b[^>]*>/gi) || []).map(tag => attr(tag,'src'));
+  const styles = (html.match(/<link\b[^>]*>/gi) || []).filter(tag => attr(tag,'rel') === 'stylesheet').map(tag => attr(tag,'href'));
+  for (const [required, actual] of [[entryScripts || [],scripts], [['src/css/style.css'],styles]]) {
+    for (const file of required) {
+      if (actual.filter(src => src === file).length !== 1) errors.push('入口缺少或重复引用 ' + file);
+      if (!resourceExists?.(file)) errors.push('入口资源不存在 ' + file);
+    }
+    for (const file of actual) if (!required.includes(file)) errors.push('入口资源路径异常 ' + file);
+  }
+  if (entryScripts?.some((src,i) => scripts[i] !== src)) errors.push('入口脚本依赖顺序与加载顺序不一致');
+}
+
+/**
+ * 严格校验选定专题是否已完整装载，返回含专题或包名的错误列表。
+ * @param {object} data 沙箱注册结果
+ * @param {string} [topic] 指定专题，省略时检查全部索引
+ * @returns {string[]} 注册错误
+ */
+export function registrationErrors(data, topic) {
+  const errors = [...(data.bundleErrors ?? [])];
+  for (const id of data.missingBundles ?? []) errors.push('缺少 Bundle ' + id);
+  const targets = data.topicIndex?.filter(t => t && (!topic || t.id === topic)) ?? [];
+  if (!targets.length) errors.push('缺少专题索引 ' + (topic || '全部'));
+  for (const { id, bundleId, kind } of targets) {
+    if (!data.loadedBundles?.includes(bundleId)) errors.push(id + ' 缺少 Bundle ' + bundleId);
+    const detail = data.topics.find(t => t?.id === id);
+    if (!detail || detail.kind !== kind || detail.bundleId !== bundleId ||
+        !data.bundleRegistrations?.get(bundleId)?.some(t => t?.id === id)) {
+      errors.push(id + ' 缺少有效详情或包注册 ' + bundleId);
+    }
+    if (typeof data.visualizers?.get(id) !== 'function') errors.push(id + ' 缺少可调用挂载函数');
+  }
+  return errors;
+}
+
 export function check(data, { strict, topic } = {}) {
   const errors = [];
   const topicIds = checkUnique(data.topics, 'id', '已加载专题', errors);
+  if (strict) {
+    checkEntry(data, errors);
+    errors.push(...registrationErrors(data));
+  }
   if (data.hasManifest || data.topicIndex.length || strict) checkRegistry(data, topicIds, strict, errors);
   else requireSet(topicIds, legacyIds, '存量专题', errors);
 

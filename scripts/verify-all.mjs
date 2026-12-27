@@ -12,6 +12,18 @@ export function isMain(url) {
   return Boolean(process.argv[1]) && pathToFileURL(process.argv[1]).href === url;
 }
 
+/**
+ * 统一 CLI 与直接调用的并发策略，超限时提示并限流。
+ * @param {number} [value] 请求的并发数，默认 4
+ * @returns {number} 有效并发数，最多 16
+ * @throws {Error} 并发数不是正安全整数
+ */
+export function concurrencyLimit(value = 4) {
+  if (!Number.isSafeInteger(value) || value < 1) throw new Error('--concurrency 必须为正安全整数');
+  if (value > 16) console.warn('请求并发 ' + value + '，已限流至 16');
+  return Math.min(value,16);
+}
+
 function parseArgs(args, singleCheck) {
   const options = { strict: false, topic: undefined, only: Object.keys(checks), concurrency: 4 };
   for (const arg of args) {
@@ -31,7 +43,7 @@ function parseArgs(args, singleCheck) {
       if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(concurrency)) {
         throw new Error('--concurrency 必须为正整数');
       }
-      options.concurrency = concurrency;
+      options.concurrency = concurrencyLimit(concurrency);
     } else {
       throw new Error(`无效的参数 ${arg}`);
     }
@@ -70,6 +82,11 @@ export async function runCli(args = process.argv.slice(2), singleCheck) {
       const { label, load } = checks[name];
       let result;
       try {
+        if (options.strict && name === 'dag') {
+          const { registrationErrors } = await import('./check-metadata.mjs');
+          const issues = registrationErrors(data, options.topic);
+          if (issues.length) throw new Error(issues.join('、'));
+        }
         const { check } = await load();
         result = await check(data, options);
       } catch (error) {
