@@ -66,6 +66,8 @@ async function connect() {
 }
 
 function setup() {
+  window.arrayValues = () => Array.from(document.querySelectorAll('#arrStage .mem-val'), e => e.textContent)
+    .filter(v => v !== '空').map(Number);
   window.check = (ok, message) => { if (!ok) throw Error(location.hash + ' ' + message); };
   window.$ = selector => document.querySelector(selector);
   window.tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -90,6 +92,172 @@ function setup() {
     check(!CSLab.getRunnerState().canNext, '未完成');
   };
   CSLab.setPlayMode('step');
+}
+
+async function sameTurn() {
+  const results = [];
+  for (const [id, steps] of [['array',1],['array',2],['trie',0]]) {
+    await go(id);
+    const array = id === 'array';
+    if (array) $('#arrResetBtn').click();
+    $(array ? '#arrIdx' : '#trWord').value = array ? '1' : 'xyz';
+    const button = $(array ? '#arrDelBtn' : '#trInsBtn');
+    let probe = false, commits = 0, nested;
+    const stop = CSLab.onRunnerStateChange(state => {
+      if (state.total && !button.disabled) commits++;
+      if (!probe) return;
+      probe = false;
+      nested = [CSLab.stepNext(), CSLab.stepPrev()];
+      button.dispatchEvent(new Event('click'));
+    });
+    button.click();
+    await tick();
+    for (let i = 0; i < steps; i++) {
+      check(CSLab.stepNext(), '未到搬移阶段');
+      await tick();
+    }
+    const before = CSLab.getRunnerState();
+    probe = true;
+    const next = CSLab.stepNext(), prev = CSLab.stepPrev();
+    const after = CSLab.getRunnerState();
+    check(next && !prev && JSON.stringify(nested) === '[false,false]', '同栈重入');
+    check(button.disabled && !after.canPrev && before.cursor === after.cursor && before.total === after.total, '锁或历史异常');
+    await tick();
+    await finish();
+    stop();
+    check(commits === 1 && !button.disabled && !$('[data-operation-error]'), '未正常提交');
+    const result = { id, steps, next, prev, nested, commits };
+    if (array) {
+      result.values = arrayValues();
+      check(result.values.join() === '12,45,63', '删除结果 ' + result.values);
+    } else {
+      result.words = $('#trStage').textContent.match(/已存词数:\s*(\d+)/)?.[1];
+      check(result.words === '7', 'Trie 词数错误');
+      for (const [cmd, word, expected] of [['trSearch','xyz','命中完整单词 "xyz"'],['trPrefix','x','候选词共 1 个：xyz']]) {
+        $('#trWord').value = word;
+        $('#' + cmd + 'Btn').click();
+        await tick();
+        await finish();
+        result[cmd] = $('#trLog').textContent;
+        check(result[cmd].includes(expected), result[cmd]);
+      }
+    }
+    results.push(result);
+  }
+  return JSON.stringify(results);
+}
+
+async function restoreErrors() {
+  const create = CSLab.createRunner;
+  let runner, rejectOld;
+  CSLab.createRunner = hooks => (runner = create(hooks));
+  await go('array');
+  CSLab.createRunner = create;
+  runner.run(() => new Promise((_, reject) => { rejectOld = reject; }));
+  await tick();
+  await go('trie');
+  await go('array');
+  const results = [], uncaught = [];
+  const collect = e => uncaught.push(e.message);
+  window.addEventListener('error', collect);
+  const button = $('#arrDelBtn'), stage = $('#arrStage');
+  $('#arrIdx').value = '1';
+  for (const phase of ['initial','back','forward','auto']) {
+    CSLab.setPlayMode('step');
+    $('#arrResetBtn').click();
+    let reports = 0;
+    const observer = new MutationObserver(records => {
+      reports += records.filter(r => r.target.matches?.('[data-operation-error]')).length;
+    });
+    observer.observe($('#vizMountHost'), { childList:true, subtree:true });
+    if (phase !== 'initial') {
+      button.click();
+      await tick();
+      if (phase !== 'back') check(CSLab.stepPrev(), '准备前进失败');
+    }
+    Object.defineProperty(stage, 'innerHTML', { configurable:true, set() {
+      delete stage.innerHTML;
+      throw Error(phase);
+    } });
+    if (phase === 'initial') button.click();
+    if (phase === 'back') check(!CSLab.stepPrev(), '后退异常返回成功');
+    if (phase === 'forward') check(!CSLab.stepNext(), '前进异常返回成功');
+    if (phase === 'auto') {
+      CSLab.setPlayMode('auto');
+      for (let i = 0; i < 100 && button.disabled; i++) await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    await tick();
+    if (phase === 'initial') {
+      rejectOld(Error('旧实例'));
+      await tick();
+    }
+    observer.disconnect();
+    const state = CSLab.getRunnerState();
+    const message = $('[data-operation-error]')?.textContent;
+    check(reports === 1 && message?.endsWith(phase) && !uncaught.length, phase + ' ' + reports + ' ' + message + uncaught);
+    check(!button.disabled && !state.total && !state.canNext && !state.running, phase + ' 锁或等待残留');
+    check(arrayValues().join() === '12,27,45,63', '回滚失败');
+    results.push({phase, reports, message, total:state.total, values:arrayValues(), disabled:button.disabled});
+    CSLab.setPlayMode('step');
+    button.click();
+    await tick();
+    await finish();
+    check(arrayValues().join() === '12,45,63', '失败后无法重试');
+  }
+  window.removeEventListener('error', collect);
+  return JSON.stringify({results, uncaught});
+}
+
+async function exactInputs() {
+  const rejected = [];
+  for (const [id, field, command, raw] of [
+    ['bst','bstVal','bstDel','30.000000000000001'],
+    ['array','arrIdx','arrDel','1.0000000000000001'],
+    ['array','arrIdx','arrDel','1e-400'],
+    ['array','arrVal','arrPush','2147483647.00000001'],
+  ]) {
+    await go(id);
+    const input = $('#' + field);
+    input.value = raw;
+    check(input.value === raw && input.type === 'number', '输入原文被改写 ' + raw);
+    const snapshot = () => JSON.stringify([CSLab.getRunnerState(), $(id === 'bst' ? '#bstStage' : '#arrStage').innerHTML]);
+    const before = snapshot();
+    $('#' + command + 'Btn').click();
+    await tick();
+    check(before === snapshot(), '非法输入改变状态 ' + raw);
+    rejected.push(input.value);
+  }
+  $('#arrVal').value = '1e2';
+  $('#arrPushBtn').click();
+  await tick();
+  await finish();
+  const accepted = arrayValues();
+  check(accepted.join() === '12,27,45,63,100', '整数指数未生效');
+  $('#arrVal').value = '';
+  $('#arrVal').focus();
+  return JSON.stringify({ rejected, accepted });
+}
+
+async function emptyInput() {
+  const input = $('#arrVal'), random = Math.random;
+  let draws = 0;
+  Math.random = () => { draws++; return 0.5; };
+  try {
+    check(input.value === '' && input.validity.badInput, '未产生真实 badInput');
+    const before = JSON.stringify(CSLab.getRunnerState());
+    $('#arrPushBtn').click();
+    await tick();
+    check(!draws && before === JSON.stringify(CSLab.getRunnerState()), 'badInput 被当作空框');
+    input.value = '';
+    check(!input.validity.badInput, '未清空无效输入');
+    $('#arrPushBtn').click();
+    await tick();
+    await finish();
+    check(draws === 1 && arrayValues().length === 6, '空框抽样异常');
+    return 'badInput 抽样 0 次，空框抽样 ' + draws + ' 次';
+  } finally {
+    Math.random = random;
+  }
 }
 
 async function interaction() {
@@ -297,6 +465,11 @@ async function timers() {
 try {
   await connect();
   await evaluate(setup);
+  await evaluate(sameTurn);
+  await evaluate(restoreErrors);
+  await evaluate(exactInputs);
+  await send('Input.insertText', { text: 'e' });
+  await evaluate(emptyInput);
   await evaluate(interaction);
   await viewport(375,667);
   await evaluate(() => $('#sidebarToggleBtn').click());

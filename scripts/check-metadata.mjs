@@ -283,7 +283,21 @@ function checkEntry({ entryHtml, entryScripts, resourceExists }, errors) {
   function attr(tag, key) {
     return tag.match(new RegExp('\\s' + key + '\\s*=\\s*(["\\x27])([^"\\x27]*)\\1','i'))?.[2]?.replace(/^\.\//,'');
   }
-  const scripts = (html.match(/<script\b[^>]*>/gi) || []).map(tag => attr(tag,'src'));
+  // 入口按同步经典脚本的顺序装载。布尔属性即使写为 false 也会生效。
+  const scripts = (html.match(/<script\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi) || []).map(tag => {
+    const attrs = new Map();
+    for (const [, name, double, single, bare] of tag.matchAll(/[\s/]+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+      const key = name.toLowerCase();
+      if (!attrs.has(key)) attrs.set(key, double ?? single ?? bare ?? '');
+    }
+    const src = attrs.get('src')?.replace(/^\.\//, '');
+    const language = attrs.get('language')?.trim().toLowerCase();
+    const type = attrs.get('type')?.trim().toLowerCase() ?? (language && 'text/' + language);
+    const flags = ['async','defer','nomodule'].filter(key => attrs.has(key));
+    if (type && !/^(text|application)\/(java|ecma)script$/.test(type)) flags.push('type=' + type);
+    if (flags.length) errors.push('入口脚本依赖执行顺序要求同步经典脚本 ' + src + '，发现 ' + flags.join(', '));
+    return src;
+  });
   const styles = (html.match(/<link\b[^>]*>/gi) || []).filter(tag => attr(tag,'rel') === 'stylesheet').map(tag => attr(tag,'href'));
   for (const [required, actual] of [[entryScripts || [],scripts], [['src/css/style.css'],styles]]) {
     for (const file of required) {

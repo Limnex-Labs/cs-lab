@@ -86,7 +86,10 @@ function fixture(t) {
       writeFileSync(path.join(cwd,'preload.mjs'),preload);
       options.push('--import','./preload.mjs');
     }
-    const child = spawnSync(process.execPath,[...options,...args],{cwd,encoding:'utf8',timeout:30000,windowsHide:true});
+    // 子进程独立运行 node:test，避免继承父进程的二进制报告通道。
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const child = spawnSync(process.execPath,[...options,...args],{cwd,env,encoding:'utf8',timeout:30000,windowsHide:true});
     const log = child.stdout + child.stderr;
     assert.equal(child.status,expected,log);
     assert.match(log,pattern);
@@ -119,6 +122,49 @@ test('严格子集、组合与渐进模式的真实退出码', t => {
   }
   run("d.roadmap.getNodeById('S45').targetSubmode='dependency'",[...array,'--only=frames,dag'],1,/dag\s+FAIL/);
   run("d.missingBundles.push('basic-ds-linear')",['scripts/check-frames.mjs','--stage=progressive','--topic=array'],0,/progressive/);
+});
+
+test('入口依赖按同步经典脚本执行，单独更改 app-core 属性须返回非零', t => {
+  const run = fixture(t);
+  const cli = ['scripts/check-metadata.mjs','--strict'];
+  const variant = attrs => "d.entryHtml=d.entryHtml.replace('<script src='," + JSON.stringify('<script ' + attrs + ' src=') + ")";
+  for (const attrs of ['defer','ASYNC="false"',"type='module'",'nomodule','type=text/plain','language=vbscript']) {
+    const log = run(variant(attrs),cli,1,/依赖执行顺序.*app-core\.js/);
+    assert.match(log, new RegExp(attrs === 'language=vbscript' ? 'vbscript' : attrs.split('=')[0], 'i'));
+  }
+  run(variant('data-note="> defer async" type="text/javascript"'),cli,0,/专题/);
+});
+
+test('交互测试与沙箱共用真实路径检查，根外拒绝读取并定位相对路径', t => {
+  const run = fixture(t);
+  const args = ['--test-name-pattern=BST 叶子','scripts/interaction.test.mjs'];
+  for (const file of ['src/js/core/app-core.js','src/js/modules/basic-ds/linear.bundle.js']) {
+    for (const outside of [true,false]) {
+      const preload = `import fs from 'node:fs';
+        import path from 'node:path';
+        import {syncBuiltinESMExports} from 'node:module';
+        import {fileURLToPath} from 'node:url';
+        const real = fs.realpathSync, read = fs.readFileSync;
+        const original = path.resolve('${file}');
+        const target = path.resolve('${outside ? '../outside' : 'inside'}.js');
+        let checked = 0, reads = 0;
+        fs.realpathSync = file => {
+          if (file !== original) return real(file);
+          checked++;
+          return target;
+        };
+        fs.readFileSync = (file,...args) => {
+          const name = file instanceof URL ? fileURLToPath(file) : file;
+          if (name === original || name === target) reads++;
+          return read(name === target ? original : file,...args);
+        };
+        process.on('exit', () => console.log('checked=' + checked + ' reads=' + reads));
+        syncBuiltinESMExports();`;
+      const log = run('',args,Number(outside),outside ? /资源超出项目根目录/ : /BST 叶子/,preload);
+      if (outside) assert.ok(log.includes('资源超出项目根目录 ' + file),log);
+      assert.match(log, outside ? /checked=[1-9]\d* reads=0\b/ : /checked=[1-9]\d* reads=[1-9]\d*/);
+    }
+  }
 });
 
 test('真实路径检查覆盖包与讲解，拒绝根外文件且不读取', t => {

@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { createScriptLoader } from './lib/sandbox-loader.mjs';
 import { createContext, runInContext } from 'node:vm';
 
+const scripts = createScriptLoader();
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const clone = value => JSON.parse(JSON.stringify(value));
 
@@ -17,7 +18,7 @@ function lab(localStorage = {}) {
   });
   win.window = win;
   function load(name) {
-    runInContext(readFileSync(new URL('../src/js/' + name + '.js', import.meta.url), 'utf8'), win);
+    scripts.execute('src/js/' + name + '.js', win);
   }
   for (const file of ['app-core', 'loader', 'timeline-player', 'roadmap-progress', 'validator']) load('core/' + file);
   const app = win.CSLab;
@@ -516,5 +517,164 @@ test('12 个生成器截断，压缩和反转保留各行语义', () => {
     const frames = app.getAlgoVisualizer(id).buildFrames(p.input,{submode:p.submode}).frames;
     assert.doesNotMatch(JSON.stringify(frames), /"state":"sorted"/);
     assert.match(JSON.stringify(frames), /"state":"complete"/);
+  }
+});
+
+test('末端释放等待后拒绝同栈回退与监听器重入，只提交一次', async () => {
+  for (const [id, cmd, steps] of [['array','arrDel',1],['array','arrDel',2],['trie','trIns',0],['bst','bstIns',0]]) {
+    const m = mount(id);
+    const input = id === 'trie' ? '#trWord' : id === 'bst' ? '#bstVal' : '#arrIdx';
+    m.el(input).value = { array:'1', trie:'xyz', bst:'45' }[id];
+    const button = m.el('#' + cmd + 'Btn');
+    let commits = 0;
+    let nested;
+    let probe = false;
+    const off = m.app.onRunnerStateChange(state => {
+      if (state.total && !button.disabled) commits++;
+      if (!probe) return;
+      probe = false;
+      nested = [m.app.stepPrev(), m.app.stepNext()];
+      m.click(cmd);
+    });
+    m.click(cmd);
+    await flush();
+    for (let i = 0; i < steps; i++) {
+      m.app.stepNext();
+      await flush();
+    }
+    const before = [m.snapshot(),m.state().cursor,m.state().total];
+    probe = true;
+    assert.ok(m.app.stepNext());
+    assert.deepEqual(nested,[false,false]);
+    assert.equal(m.app.stepPrev(), false);
+    assert.equal(m.state().canPrev, false);
+    assert.ok(button.disabled);
+    m.click(cmd);
+    assert.deepEqual([m.snapshot(),m.state().cursor,m.state().total],before);
+    await m.finish();
+    off();
+    assert.equal(commits, 1);
+    const end = m.snapshot();
+    assert.ok(m.app.stepPrev() && m.app.stepNext());
+    assert.deepEqual(m.snapshot(), end);
+    if (id === 'array') assert.deepEqual(end.arr,[12,45,63]);
+    if (id === 'bst') assert.deepEqual(inorder(end.root),[20,30,40,45,50,60,70,80]);
+    if (id === 'trie') {
+      assert.equal(words(end.root),7);
+      for (const [command, value] of [['trSearch','xyz'],['trPrefix','x']]) {
+        m.el(input).value = value;
+        m.click(command);
+        await m.finish();
+        assert.deepEqual(m.snapshot().matchedWords,['xyz']);
+      }
+    }
+  }
+});
+
+test('恢复钩子同步触发播放和写入时，不改游标或业务数据', async () => {
+  const { app } = lab();
+  app.setPlayMode('step');
+  let value = 0;
+  const nested = [];
+  const runner = app.createRunner({
+    commands: [{}],
+    capture: () => ({value}),
+    restore(frame) {
+      value = frame.value;
+      nested.push([runner.isLocked(), app.stepNext(), app.stepPrev()]);
+      runner.recordInstant(() => { value = -1; });
+    },
+  });
+  runner.run(async t => {
+    value = 1;
+    if (await runner.sleep(1,t)) value = 2;
+  });
+  await flush();
+  assert.ok(app.stepPrev());
+  assert.deepEqual([value,runner.getState().cursor], [0,0]);
+  assert.ok(app.stepNext());
+  assert.deepEqual([value,runner.getState().cursor], [1,1]);
+  assert.ok(app.stepNext());
+  await flush();
+  assert.deepEqual([value,runner.getState().cursor,runner.isLocked()], [2,2,false]);
+  assert.deepEqual(nested, Array(3).fill([true,false,false]));
+});
+
+test('初始、手动和自动恢复异常都只报告一次，回滚到最近提交并释放等待', async () => {
+  for (const phase of ['initial','back','forward','auto','completed']) {
+    const { app, timers, drain } = lab();
+    app.setPlayMode('step');
+    const button = {};
+    let value = 0, fail = phase === 'initial';
+    const errors = [];
+    const runner = app.createRunner({
+      commands: [button],
+      capture: () => ({value}),
+      restore(s) {
+        value = s.value;
+        if (fail) { fail = false; throw Error(phase); }
+      },
+      onError: e => errors.push(e.message),
+    });
+    runner.run(async t => {
+      value = 1;
+      if (await runner.sleep(1,t)) value = 2;
+    });
+    await flush();
+    if (phase !== 'initial') {
+      if (phase === 'completed') {
+        runner.stepNext();
+        await flush();
+      }
+      const forward = phase === 'forward' || phase === 'auto';
+      if (forward) runner.stepPrev();
+      fail = true;
+      if (phase === 'auto') runner.setMode('auto');
+      else assert.equal(forward ? runner.stepNext() : runner.stepPrev(), false);
+    }
+    await drain();
+    assert.equal(value,phase === 'completed' ? 2 : 0);
+    assert.deepEqual(errors,[phase]);
+    assert.equal(button.disabled,false);
+    assert.equal(timers.size,0);
+    assert.equal(runner.getState().total,0);
+    assert.equal(runner.isLocked(),false);
+    assert.equal(runner.stepNext(),false);
+    runner.recordInstant(() => { value = 9; });
+    assert.equal(value,9);
+  }
+});
+
+test('按十进制原文拒绝被浮点舍入的值，保留精确指数整数', async () => {
+  const { readInteger } = lab().app.validator;
+  for (const [input, expected] of [
+    ['1e2',100], ['1.2300e2',123], ['.50e1',5], ['10e-1',1], ['-0.0e-99999999',0],
+    ['-21474836480e-1',-2147483648], ['2.147483647e9',2147483647],
+    ['90071992547409910e-1',Number.MAX_SAFE_INTEGER], ['-9007199254740991.0',Number.MIN_SAFE_INTEGER],
+  ]) assert.equal(readInteger({value:input}),expected,input);
+  for (const value of ['1e-400','1.0000000000000001','-9007199254740991.1','9007199254740991.001',
+    '9007199254740992','-9007199254740992','0x10','3e99999999999999999','1.2','1e','  ']) {
+    assert.ok(Number.isNaN(readInteger({value})),value);
+  }
+  for (const value of ['2147483647.00000001','-2147483648.00000001','21474836480e-1','-2147483649']) {
+    assert.ok(Number.isNaN(readInteger({value},true)),value);
+  }
+  for (const [id, key, cmd, raw] of [
+    ['array','arrIdx','arrDel','1.0000000000000001'], ['array','arrIdx','arrDel','1e-400'],
+    ['bst','bstVal','bstDel','30.000000000000001'], ['array','arrVal','arrPush','2147483647.00000001'],
+    ['singly-linked-list','sllIdx','sllIns','1e-400'], ['deque','dqVal','dqPushBack','9007199254740991.1'],
+  ]) {
+    const m = mount(id);
+    let draws = 0;
+    runInContext('Math',m.win).random = () => { draws++; return 0; };
+    if (id === 'array') m.click('arrAcc');
+    m.el('#sllVal').value = '';
+    m.el('#' + key).value = raw;
+    const model = () => ({...m.snapshot(),logState:null});
+    const before = [model(),m.state()];
+    m.click(cmd);
+    await flush();
+    assert.deepEqual([model(),m.state()],before,raw);
+    assert.equal(draws,0);
   }
 });

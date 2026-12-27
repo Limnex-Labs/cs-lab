@@ -170,15 +170,29 @@
 
     // 历史帧只用于展示。操作起点保留为已提交模型，结束后才用最终快照替换它。
     var committed = null;
+    var restoring = false;
+    var notifying = false;
+
+    // 等待已释放而操作尚未到达下一帧时，草稿仍由异步操作独占。
+    function moving() {
+      return restoring || (running && !pendingResolve);
+    }
+
     function locked() {
-      return destroyed || running || cursor < history.length - 1;
+      return destroyed || restoring || running || cursor < history.length - 1;
     }
 
     function changed() {
       if (hooks?.commands) {
         hooks.commands.forEach(function (button) { button.disabled = locked(); });
       }
-      if (activeController === runner) notifyRunnerState();
+      if (activeController !== runner || notifying) return;
+      notifying = true;
+      try {
+        notifyRunnerState();
+      } finally {
+        notifying = false;
+      }
     }
     var pendingResolve = null;
     var pendingMs = 0;
@@ -216,13 +230,48 @@
       hooks.restore(deepClone(frame));
     }
 
+    function begin(busy) {
+      paused = false;
+      token += 1;
+      running = busy;
+      cancelPending(false);
+      history = [];
+      cursor = -1;
+      return token;
+    }
+
     function rollback(t, error) {
       if (!runner.isAlive(t)) return;
-      runner.start();
-      if (committed !== null) restoreFrame(committed);
-      if (activeController !== runner) return;
+      var recovery = begin(true);
+      try {
+        restoreFrame(committed);
+      } catch (restoreError) {
+        // 连续渲染失败也必须释放锁，只向当前宿主报告一次。
+        error = restoreError;
+      }
+      if (!runner.isAlive(recovery)) return;
+      running = false;
+      changed();
+      if (!runner.isAlive(recovery) || activeController !== runner) return;
       if (hooks?.onError) hooks.onError(error);
       else console.error('操作失败，已恢复起点', error);
+    }
+
+    function restoreAt(index) {
+      var t = token;
+      restoring = true;
+      try {
+        restoreFrame(history[index]);
+      } catch (error) {
+        restoring = false;
+        rollback(t, error);
+        return false;
+      }
+      restoring = false;
+      if (!runner.isAlive(t)) return false;
+      cursor = index;
+      changed();
+      return true;
     }
 
     function scheduleAutoResume(t) {
@@ -250,15 +299,7 @@
           replayTimerId = null;
           if (!runner.isAlive(replayToken) || paused || mode !== 'auto') return;
           if (cursor < history.length - 1) {
-            cursor += 1;
-            try {
-              restoreFrame(history[cursor]);
-            } catch (error) {
-              rollback(replayToken, error);
-              return;
-            }
-            changed();
-            scheduleReplayCatchup();
+            if (restoreAt(cursor + 1) && runner.isAlive(replayToken)) scheduleReplayCatchup();
           }
         }, delay);
       } else if (pendingResolve) {
@@ -276,16 +317,11 @@
     }
 
     var runner = {
-      isLocked: locked,
+      isLocked: function () { return notifying || locked(); },
       start: function () {
-        paused = false;
-        token += 1;
-        running = false;
-        cancelPending(false);
-        history = [];
-        cursor = -1;
+        var t = begin(false);
         changed();
-        return token;
+        return t;
       },
       isAlive: function (t) {
         return !destroyed && t === token;
@@ -312,18 +348,22 @@
         });
       },
       run: function (asyncFn) {
-        if (destroyed) return;
+        if (destroyed || notifying || (hooks?.commands && locked())) return;
         var self = this;
-        var tok = self.start();
-        var initFrame = captureFrame();
-        committed = initFrame;
-        if (hooks?.commands) restoreFrame(committed);
-        if (initFrame !== null) {
-          history = [initFrame];
-          cursor = 0;
+        var tok = begin(true);
+        try {
+          committed = captureFrame();
+          if (hooks?.commands) restoreFrame(committed);
+          if (!self.isAlive(tok)) return;
+          if (committed !== null) {
+            history = [committed];
+            cursor = 0;
+          }
+          changed();
+        } catch (error) {
+          rollback(tok, error);
+          return;
         }
-        running = true;
-        changed();
 
         Promise.resolve()
           .then(function () {
@@ -332,9 +372,8 @@
           .then(
             function () {
               if (!self.isAlive(tok)) return;
-              running = false;
               var finalFrame = captureFrame();
-              committed = finalFrame;
+              if (!self.isAlive(tok)) return;
               if (finalFrame !== null) {
                 var last = history.length ? history[history.length - 1] : null;
                 if (!last || JSON.stringify(finalFrame) !== JSON.stringify(last)) {
@@ -342,23 +381,27 @@
                   cursor = history.length - 1;
                 }
               }
+              committed = finalFrame;
+              running = false;
               changed();
             }
           ).catch(function (error) { rollback(tok, error); });
       },
       recordInstant: function (syncFn) {
-        if (destroyed) return;
-        var tok = this.start();
-        var before = captureFrame();
-        committed = before;
+        if (destroyed || notifying || (hooks?.commands && locked())) return;
+        var tok = begin(true);
         try {
+          var before = captureFrame();
+          committed = before;
           syncFn();
+          if (!this.isAlive(tok)) return;
           var after = captureFrame();
           if (before !== null && after !== null) {
             history = JSON.stringify(before) !== JSON.stringify(after) ? [before, after] : [after];
             cursor = history.length - 1;
           }
           committed = after;
+          running = false;
           changed();
         } catch (error) {
           rollback(tok, error);
@@ -397,31 +440,20 @@
         running = false;
         paused = true;
         cancelPending(false);
-        if (history.length) {
-          cursor = 0;
-          restoreFrame(history[0]);
-        }
-        changed();
+        if (history.length) restoreAt(0);
+        else changed();
       },
       stepPrev: function () {
-        if (destroyed || cursor <= 0) return false;
+        if (destroyed || notifying || moving() || cursor <= 0) return false;
         if (mode === 'auto') paused = true;
         clearTimers();
-        cursor -= 1;
-        restoreFrame(history[cursor]);
-        changed();
-        return true;
+        return restoreAt(cursor - 1);
       },
       stepNext: function () {
-        if (destroyed || (cursor >= history.length - 1 && !pendingResolve)) return false;
+        if (destroyed || notifying || moving() || (cursor >= history.length - 1 && !pendingResolve)) return false;
         if (mode === 'auto') paused = true;
         clearTimers();
-        if (cursor < history.length - 1) {
-          cursor += 1;
-          restoreFrame(history[cursor]);
-          changed();
-          return true;
-        }
+        if (cursor < history.length - 1) return restoreAt(cursor + 1);
         if (pendingResolve) {
           var r = pendingResolve;
           pendingResolve = null;
@@ -444,13 +476,13 @@
       },
       getState: function () {
         var total = history.length;
-        var hasWaiting = Boolean(pendingResolve);
-        var hasHistoryForward = cursor >= 0 && cursor < total - 1;
+        var hasWaiting = !moving() && Boolean(pendingResolve);
+        var hasHistoryForward = !moving() && cursor >= 0 && cursor < total - 1;
         return {
           playMode: mode,
           speed: speed,
           canSeek: false,
-          canPrev: cursor > 0,
+          canPrev: !moving() && cursor > 0,
           canNext: hasHistoryForward || hasWaiting,
           waitingNext: mode === 'step' && (hasWaiting || hasHistoryForward),
           running: mode === 'auto' && !paused && (running || replayTimerId !== null),

@@ -184,11 +184,23 @@
    * @returns {number} 安全整数或 NaN
    */
   function readInteger(control, int32) {
-    if (control.validity?.badInput || !control.value.trim()) return NaN;
-    var value = Number(control.value);
-    if (!Number.isSafeInteger(value)) return NaN;
-    if (int32 && (value < -2147483648 || value > 2147483647)) return NaN;
-    return value;
+    if (control.validity?.badInput) return NaN;
+    var parts = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(control.value);
+    if (!parts) return NaN;
+    var fraction = parts[3] || parts[4] || '';
+    var digits = ((parts[2] || '') + fraction).replace(/^0+/, '');
+    if (!digits) return 0;
+
+    // 按原文移动小数点，先检查非零小数位和整数上界，避免浮点舍入与下溢。
+    var end = digits.length;
+    while (digits[end - 1] === '0') end--;
+    var shift = Number(parts[5] || 0) - fraction.length + (digits.length - end);
+    var negative = parts[1] === '-';
+    var limit = int32 ? (negative ? '2147483648' : '2147483647') : '9007199254740991';
+    if (shift < 0 || end + shift > limit.length) return NaN;
+    var integer = digits.slice(0, end) + '0'.repeat(shift);
+    if (integer.length === limit.length && integer > limit) return NaN;
+    return negative ? -Number(integer) : Number(integer);
   }
 
   CSLab.validator = {

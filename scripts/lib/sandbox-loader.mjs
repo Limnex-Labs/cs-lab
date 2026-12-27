@@ -100,7 +100,7 @@ function isFile(filename) {
   }
 }
 
-export function loadSandbox(root = projectRoot) {
+export function createScriptLoader(root = projectRoot) {
   const realRoot = realpathSync(root);
   // 所有读取共用真实目录边界。VM 只执行受信仓库代码。
   function resolveResource(relativePath) {
@@ -111,11 +111,19 @@ export function loadSandbox(root = projectRoot) {
     }
     return filename;
   }
+  function execute(relativePath, sandbox) {
+    const filename = resolveResource(relativePath);
+    runInContext(readFileSync(filename, 'utf8'), sandbox, { filename, timeout: 5000 });
+  }
+  return { resolveResource, execute };
+}
+
+export function loadSandbox(root = projectRoot) {
+  const { resolveResource, execute } = createScriptLoader(root);
   const sandbox = createBrowserContext(root);
   const loadedScripts = [];
   const load = (relativePath) => {
-    const filename = resolveResource(relativePath);
-    runInContext(readFileSync(filename, 'utf8'), sandbox, { filename, timeout: 5000 });
+    execute(relativePath, sandbox);
     loadedScripts.push(relativePath);
   };
   const loadIfPresent = (relativePath) => {
