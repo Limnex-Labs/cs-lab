@@ -1,0 +1,197 @@
+// 使用独立的本地 Chromium 配置执行浏览器验收。Node 22+，可用 CSLAB_BROWSER 指定可执行文件。
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+
+const profile = mkdtempSync(path.join(tmpdir(), 'cs-lab-edge-'));
+const browser = spawn(process.env.CSLAB_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+    '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { windowsHide: true });
+const closed = once(browser, 'exit');
+let socket;
+let sequence = 0;
+const pending = new Map();
+
+function send(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++sequence;
+    const timer = setTimeout(() => reject(Error('浏览器超时 ' + method)), 60000);
+    pending.set(id, message => {
+      clearTimeout(timer);
+      if (message.error) reject(Error(message.error.message));
+      else resolve(message.result);
+    });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+}
+
+async function evaluate(fn, ...args) {
+  const expression = '(' + fn + ')(...' + JSON.stringify(args) + ')';
+  const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text);
+  if (result.value !== undefined) console.log(result.value);
+}
+
+async function viewport(width, height) {
+  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  await evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+}
+
+async function connect() {
+  const port = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(Error('未取得本地浏览器端口')), 15000);
+    browser.once('error', reject);
+    browser.stderr.on('data', chunk => {
+      const match = String(chunk).match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
+      if (match) { clearTimeout(timeout); resolve(match[1]); }
+    });
+  });
+  const pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
+  socket = new WebSocket(pages.find(p => p.type === 'page').webSocketDebuggerUrl);
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    pending.get(message.id)?.(message);
+    pending.delete(message.id);
+  };
+  await once(socket, 'open');
+  await send('Page.navigate', { url: new URL('../index.html', import.meta.url).href });
+  for (let i = 0; i < 100; i++) {
+    await wait(50);
+    if ((await send('Runtime.evaluate', { expression: 'document.readyState==="complete" && !!window.CSLab' })).result.value) return;
+  }
+  throw Error('入口未就绪');
+}
+
+function setup() {
+  window.check = (ok, message) => { if (!ok) throw Error(location.hash + ' ' + message); };
+  window.$ = selector => document.querySelector(selector);
+  window.tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  window.go = async (id, mode) => {
+    const previous = $('#vizMountHost');
+    const hash = location.hash;
+    CSLab.navigateToTopic(id, mode);
+    for (let i = 0; i < 300; i++) {
+      await tick();
+      const host = $('#vizMountHost');
+      if (host && (host !== previous || location.hash === hash)) return;
+    }
+    throw Error('挂载超时 ' + id + ' ' + mode);
+  };
+  window.finish = async () => {
+    for (let i = 0; CSLab.getRunnerState().canNext && i < 100; i++) {
+      CSLab.stepNext();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    await tick();
+    check(!CSLab.getRunnerState().canNext, '未完成');
+  };
+  CSLab.setPlayMode('step');
+}
+
+async function interaction() {
+  for (const [id, field, value, cmd, read, expected] of [
+    ['bst','#bstVal','45','bstIns','bstIn','20 → 30 → 40 → 45 → 50 → 60 → 70 → 80'],
+    ['bst','#bstVal','30','bstDel','bstIn','20 → 40 → 50 → 60 → 70 → 80'],
+    ['trie','#trWord','xyz','trIns','trSearch','命中完整单词'],
+    ['array','#arrIdx','1','arrDel','arrAcc','读取到值 45'],
+  ]) {
+    await go(id);
+    $(field).value = value;
+    $('#' + cmd + 'Btn').click();
+    await tick();
+    check(CSLab.stepPrev() && CSLab.stepNext(), '首步回退');
+    await finish();
+    check(CSLab.stepPrev() && $('#' + read + 'Btn').disabled && CSLab.stepNext(), '末帧锁');
+    $('#' + read + 'Btn').click();
+    await tick();
+    await finish();
+    check($('#vizMountHost').textContent.includes(expected), expected);
+    CSLab.navigateToOverview();
+    while ($('#vizMountHost')) await tick();
+    await go(id);
+    check(!CSLab.getRunnerState().total, '离页历史残留');
+    if (id === 'bst') $('#bstResetBtn').click();
+  }
+
+  const copy = CSLab.copyText;
+  const btn = $('[data-copy]');
+  const requests = [];
+  CSLab.copyText = () => new Promise(resolve => requests.push(resolve));
+  btn.click();
+  btn.click();
+  requests[1](true);
+  await tick();
+  requests[0](false);
+  await tick();
+  check(btn.textContent === '已复制', '晚到的旧请求');
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  await delay(1000);
+  btn.click();
+  requests[2](false);
+  await delay(600);
+  check(btn.textContent === '复制失败', '旧计时器清除了提示');
+  await delay(850);
+  check(btn.textContent === '复制代码', '提示未复位');
+  btn.click();
+  CSLab.copyText = copy;
+
+  await go('dijkstra');
+  requests[3](true);
+  await tick();
+  check(btn.textContent === '复制中…', '卸载后写入');
+  const graph = $('[data-algo-input] textarea');
+  const start = $('[data-algo-input] input');
+  for (const [raw, src, valid] of [['nodes: A','A',true],['','A',false],['nodes: A','B',false],['nodes: A','A',true]]) {
+    graph.value = raw;
+    start.value = src;
+    $('[data-algo-input]').requestSubmit();
+    const snap = CSLab.getRunnerState();
+    check(valid ? snap.total && snap.cursor === 0 : !snap.total && !snap.canNext && !snap.running &&
+      $('#timelineSeek').disabled && $('#timelinePlay').disabled && $('[data-algo-status]').textContent, '输入恢复 ' + raw + src);
+    check($('.algo-layout').hidden !== valid, '过时画面');
+  }
+
+  localStorage.setItem('other', '保留');
+  const write = Storage.prototype.setItem;
+  Storage.prototype.setItem = () => { throw Error('配额'); };
+  CSLab.progress.setStatus('S01','mastered');
+  check(!$('#progressWarning').hidden, '存储警告');
+  CSLab.navigateToRoadmap();
+  while (!$('#resetProgress')) await tick();
+  window.confirm = () => false;
+  $('#resetProgress').click();
+  check(CSLab.progress.getStatus('S01') === 'mastered', '取消重置');
+  window.confirm = () => true;
+  $('#resetProgress').click();
+  check(CSLab.progress.getStatus('S01') === 'unstarted' && !$('#progressWarning').hidden, '确认重置');
+  Storage.prototype.setItem = write;
+  CSLab.progress.setStatus('S02','learning');
+  check($('#progressWarning').hidden && localStorage.getItem('other') === '保留', '重试保存');
+  return '回放实际查询、复制竞态、Dijkstra 错误恢复、进度取消和重试通过';
+}
+
+try {
+  await connect();
+  await evaluate(setup);
+  await evaluate(interaction);
+  await viewport(375,667);
+  await evaluate(() => $('#sidebarToggleBtn').click());
+  await viewport(1100,800);
+  await viewport(375,667);
+  await evaluate(() => {
+    check(!$('#sidebar.open,#sidebarBackdrop.open') && $('#sidebarToggleBtn').getAttribute('aria-expanded') === 'false', '抽屉残留');
+    $('#sidebarToggleBtn').click();
+    check($('#sidebar.open') && $('#sidebarBackdrop.open'), '无法再打开');
+    $('#sidebarBackdrop').click();
+    return '抽屉断点通过';
+  });
+} finally {
+  if (socket?.readyState === WebSocket.OPEN) await send('Browser.close');
+  else browser.kill();
+  await closed;
+  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+}

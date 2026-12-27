@@ -1136,6 +1136,8 @@ if __name__ == "__main__":
     }
 
     var runner = helpers.createRunner({
+      commands: host.querySelectorAll('#bstInsBtn, #bstFindBtn, #bstDelBtn, #bstPreBtn, #bstInBtn, #bstPostBtn, #bstLvlBtn, #bstRandBtn'),
+      onReset: function () { host.querySelector('#bstResetBtn').click(); },
       capture: function () {
         return {
           root: root,
@@ -1154,6 +1156,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#bstInsBtn').addEventListener('click', function () {
+      if (runner.isLocked()) return;
       var val = parseInt(valIn.value, 10);
       if (isNaN(val)) return;
       runner.run(async function (tok) {
@@ -1167,6 +1170,7 @@ if __name__ == "__main__":
           return;
         }
 
+        var path = [];
         var cur = root;
         while (cur) {
           nodeStates[cur.val] = 'active';
@@ -1179,8 +1183,9 @@ if __name__ == "__main__":
           var dir = val < cur.val ? '左' : '右';
           setLog('比较 ' + val + (val < cur.val ? ' < ' : ' > ') + cur.val + '，向' + dir + '子树前进...', '比较中');
           render();
-          if (!(await runner.sleep(420, tok))) return;
+          if (!(await runner.sleep(420, tok)) || !runner.isAlive(tok)) return;
 
+          cur = path.reduce(function (node, side) { return node[side]; }, root);
           if (val < cur.val) {
             if (!cur.left) {
               cur.left = { val: val, left: null, right: null };
@@ -1189,6 +1194,7 @@ if __name__ == "__main__":
               render();
               return;
             }
+            path.push('left');
             cur = cur.left;
           } else {
             if (!cur.right) {
@@ -1198,6 +1204,7 @@ if __name__ == "__main__":
               render();
               return;
             }
+            path.push('right');
             cur = cur.right;
           }
         }
@@ -1205,6 +1212,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#bstFindBtn').addEventListener('click', function () {
+      if (runner.isLocked()) return;
       var val = parseInt(valIn.value, 10);
       if (isNaN(val)) return;
       runner.run(async function (tok) {
@@ -1220,7 +1228,7 @@ if __name__ == "__main__":
           }
           setLog('当前节点 ' + cur.val + (val < cur.val ? ' > ' + val + ' → 往左走' : ' < ' + val + ' → 往右走'), '搜索路径');
           render();
-          if (!(await runner.sleep(400, tok))) return;
+          if (!(await runner.sleep(400, tok)) || !runner.isAlive(tok)) return;
           cur = val < cur.val ? cur.left : cur.right;
         }
         setLog('走到空子树，未在 BST 中找到 ' + val + '。', '未找到', 'warn');
@@ -1229,18 +1237,20 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#bstDelBtn').addEventListener('click', function () {
+      if (runner.isLocked()) return;
       var key = parseInt(valIn.value, 10);
       if (isNaN(key) || !root) return;
       runner.run(async function (tok) {
         nodeStates = {}; travSeq = [];
 
         var cur = root;
+        var draft = root;
         var parent = null;
         while (cur && cur.val !== key) {
           nodeStates[cur.val] = 'active';
           setLog('寻找待删节点 ' + key + '，经过 ' + cur.val + '...', '定位中');
           render();
-          if (!(await runner.sleep(360, tok))) return;
+          if (!(await runner.sleep(360, tok)) || !runner.isAlive(tok)) return;
           parent = cur;
           cur = key < cur.val ? cur.left : cur.right;
         }
@@ -1254,40 +1264,41 @@ if __name__ == "__main__":
         if (!cur.left && !cur.right) {
           setLog('情况1：' + key + ' 是叶节点，直接摘除即可！', '叶节点删除', 'warn');
           render();
-          if (!(await runner.sleep(480, tok))) return;
-          if (!parent) root = null;
+          if (!(await runner.sleep(480, tok)) || !runner.isAlive(tok)) return;
+          if (!parent) draft = null;
           else if (parent.left === cur) parent.left = null;
           else parent.right = null;
         } else if (!cur.left || !cur.right) {
           var child = cur.left || cur.right;
           setLog('情况2：' + key + ' 只有一个子节点 ' + child.val + '，让该子节点直接顶替它的位置。', '单子顶替', 'warn');
           render();
-          if (!(await runner.sleep(500, tok))) return;
-          if (!parent) root = child;
+          if (!(await runner.sleep(500, tok)) || !runner.isAlive(tok)) return;
+          if (!parent) draft = child;
           else if (parent.left === cur) parent.left = child;
           else parent.right = child;
         } else {
           setLog('情况3：' + key + ' 有两个孩子！正在向右子树的最左下角寻找【最小后继】顶替...', '双子删除', 'warn');
           render();
-          if (!(await runner.sleep(500, tok))) return;
+          if (!(await runner.sleep(500, tok)) || !runner.isAlive(tok)) return;
           var succParent = cur;
           var succ = cur.right;
           while (succ.left) {
             nodeStates[succ.val] = 'active';
             setLog('沿着右子树继续向左下行寻找最小后继，经过 ' + succ.val + '...', '寻找后继');
             render();
-            if (!(await runner.sleep(360, tok))) return;
+            if (!(await runner.sleep(360, tok)) || !runner.isAlive(tok)) return;
             succParent = succ;
             succ = succ.left;
           }
           nodeStates[succ.val] = 'found';
           setLog('找到右子树最小后继 ' + succ.val + '！将其值赋给原节点并删除后继原位。', '后继替换', 'success');
           render();
-          if (!(await runner.sleep(540, tok))) return;
+          if (!(await runner.sleep(540, tok)) || !runner.isAlive(tok)) return;
           cur.val = succ.val;
           if (succParent.left === succ) succParent.left = succ.right;
           else succParent.right = succ.right;
         }
+        root = draft;
         nodeStates = {};
         setLog('已完成节点 ' + key + ' 的删除，BST 有序性质依然保持！', '删除完成', 'success');
         render();
@@ -1295,7 +1306,7 @@ if __name__ == "__main__":
     });
 
     function runTrav(mode) {
-      if (!root) return;
+      if (runner.isLocked() || !root) return;
       runner.run(async function (tok) {
         nodeStates = {};
         travSeq = [];
@@ -1327,7 +1338,7 @@ if __name__ == "__main__":
           travSeq.push(order[i]);
           setLog(title + '：访问 ' + order[i], (i + 1) + '/' + order.length);
           render();
-          if (!(await runner.sleep(380, tok))) return;
+          if (!(await runner.sleep(380, tok)) || !runner.isAlive(tok)) return;
         }
         nodeStates = {};
         order.forEach(function (v) { nodeStates[v] = 'found'; });
@@ -1342,6 +1353,7 @@ if __name__ == "__main__":
     host.querySelector('#bstLvlBtn').addEventListener('click', function () { runTrav('lvl'); });
 
     host.querySelector('#bstRandBtn').addEventListener('click', function () {
+      if (runner.isLocked()) return;
       runner.recordInstant(function () {
         root = null; nodeStates = {}; travSeq = [];
         var set = new Set();

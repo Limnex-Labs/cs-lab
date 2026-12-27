@@ -1749,6 +1749,8 @@ if __name__ == "__main__":
     }
 
     var runner = helpers.createRunner({
+      commands: host.querySelectorAll('#arrPushBtn, #arrInsBtn, #arrDelBtn, #arrAccBtn, #arrRandBtn'),
+      onReset: function () { host.querySelector('#arrResetBtn').click(); },
       capture: function () {
         return {
           arr: arr,
@@ -1775,10 +1777,6 @@ if __name__ == "__main__":
       newBlock = null;
     }
 
-    function sanitizeArr() {
-      arr = arr.filter(function (v) { return v !== null && v !== undefined; });
-    }
-
     async function growIfNeeded(tok) {
       if (arr.length < cap) return true;
       var newCap = Math.min(cap * 2, 16);
@@ -1790,7 +1788,7 @@ if __name__ == "__main__":
       newBlock = { cap: newCap, baseAddr: nextBase, items: [], activeIdx: -1 };
       setLog('容量已满 (size == capacity == ' + cap + ')！向操作系统申请 2 倍连续内存 (' + newCap + ' 格) 并准备搬迁...', '扩容 O(n)', 'warn');
       render();
-      if (!(await runner.sleep(550, tok))) return false;
+      if (!(await runner.sleep(550, tok)) || !runner.isAlive(tok)) return false;
 
       for (var i = 0; i < arr.length; i++) {
         cellStates = {};
@@ -1799,7 +1797,7 @@ if __name__ == "__main__":
         newBlock.activeIdx = i;
         setLog('搬迁元素 ' + arr[i] + '：从旧地址 ' + toHex(baseAddr + i * 4) + ' 复制到新地址 ' + toHex(nextBase + i * 4), '搬迁中 ' + (i + 1) + '/' + arr.length, 'warn');
         render();
-        if (!(await runner.sleep(360, tok))) return false;
+        if (!(await runner.sleep(360, tok)) || !runner.isAlive(tok)) return false;
       }
 
       cap = newCap;
@@ -1812,10 +1810,10 @@ if __name__ == "__main__":
     }
 
     host.querySelector('#arrPushBtn').addEventListener('click', function () {
+      if (runner.isLocked()) return;
       var val = parseInt(valInput.value, 10);
       if (isNaN(val)) val = randInt(10, 99);
       runner.run(async function (tok) {
-        sanitizeArr();
         clearHighlights();
 
         if (arr.length >= cap) {
@@ -1832,7 +1830,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#arrInsBtn').addEventListener('click', function () {
-      sanitizeArr();
+      if (runner.isLocked()) return;
       var val = parseInt(valInput.value, 10);
       var idx = parseInt(idxInput.value, 10);
       if (isNaN(val)) val = randInt(10, 99);
@@ -1856,7 +1854,7 @@ if __name__ == "__main__":
           cellStates[i] = 'moving';
           setLog('腾出空位：将下标 [' + (i - 1) + '] 的元素 ' + arr[i] + ' 右移到 [' + i + ']', '搬移元素 O(n)', 'warn');
           render();
-          if (!(await runner.sleep(360, tok))) return;
+          if (!(await runner.sleep(360, tok)) || !runner.isAlive(tok)) return;
         }
         arr[idx] = val;
         cellStates = {};
@@ -1867,7 +1865,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#arrDelBtn').addEventListener('click', function () {
-      sanitizeArr();
+      if (runner.isLocked()) return;
       var idx = parseInt(idxInput.value, 10);
       if (arr.length === 0) {
         setLog('数组为空，无法删除！', '提示', 'warn');
@@ -1883,7 +1881,7 @@ if __name__ == "__main__":
         cellStates[idx] = 'danger';
         setLog('准备删除下标 [' + idx + '] 的元素 ' + victim + '...', '删除 O(n)', 'warn');
         render();
-        if (!(await runner.sleep(420, tok))) return;
+        if (!(await runner.sleep(420, tok)) || !runner.isAlive(tok)) return;
 
         for (var i = idx; i < arr.length - 1; i++) {
           arr[i] = arr[i + 1];
@@ -1891,7 +1889,7 @@ if __name__ == "__main__":
           cellStates[i] = 'moving';
           setLog('填补空洞：将 [' + (i + 1) + '] 的元素 ' + arr[i] + ' 左移到 [' + i + ']', '左移搬迁', 'warn');
           render();
-          if (!(await runner.sleep(360, tok))) return;
+          if (!(await runner.sleep(360, tok)) || !runner.isAlive(tok)) return;
         }
         arr.pop();
         cellStates = {};
@@ -1901,7 +1899,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#arrAccBtn').addEventListener('click', function () {
-      sanitizeArr();
+      if (runner.isLocked()) return;
       var idx = parseInt(idxInput.value, 10);
       if (isNaN(idx) || idx < 0 || idx >= arr.length) {
         setLog('访问下标越界！有效范围 0 ~ ' + (arr.length - 1), '越界错误', 'danger');
@@ -1918,6 +1916,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#arrRandBtn').addEventListener('click', function () {
+      if (runner.isLocked()) return;
       runner.recordInstant(function () {
         clearHighlights();
         cap = 8;

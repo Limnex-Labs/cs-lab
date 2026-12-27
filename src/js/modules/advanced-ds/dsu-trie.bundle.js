@@ -738,6 +738,8 @@ if __name__ == "__main__":
     }
 
     var runner = helpers.createRunner({
+      commands: host.querySelectorAll('#trInsBtn, #trSearchBtn, #trPrefixBtn'),
+      onReset: function () { host.querySelector('#trResetBtn').click(); },
       capture: function () {
         return {
           nextNodeId: nextNodeId,
@@ -762,6 +764,7 @@ if __name__ == "__main__":
     }
 
     host.querySelector('#trInsBtn').addEventListener('click', function () {
+      if (runner.isLocked()) return;
       var word = normalizeWord(wordIn.value);
       if (!word) { setLog('请输入纯英文字母单词！', '输入无效', 'danger'); return; }
       runner.run(async function (tok) {
@@ -779,7 +782,10 @@ if __name__ == "__main__":
           activePathIds[cur.id] = created ? 'warn' : 'active';
           setLog((created ? '新建' : '复用已有公共') + '字符节点 "' + ch + '"...', '插入 ' + (i + 1) + '/' + word.length);
           render();
-          if (!(await runner.sleep(360, tok))) return;
+          if (!(await runner.sleep(360, tok)) || !runner.isAlive(tok)) return;
+          cur = word.slice(0, i + 1).split('').reduce(function (node, letter) {
+            return node.children[letter];
+          }, root);
         }
         cur.isEnd = true;
         activePathIds[cur.id] = 'found';
@@ -790,6 +796,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#trSearchBtn').addEventListener('click', function () {
+      if (runner.isLocked()) return;
       var word = normalizeWord(wordIn.value);
       if (!word) return;
       runner.run(async function (tok) {
@@ -807,7 +814,7 @@ if __name__ == "__main__":
           activePathIds[cur.id] = 'active';
           setLog('沿字符边 "' + ch + '" 向下匹配...', '步骤 ' + (i + 1) + '/' + word.length);
           render();
-          if (!(await runner.sleep(340, tok))) return;
+          if (!(await runner.sleep(340, tok)) || !runner.isAlive(tok)) return;
         }
         if (cur.isEnd) {
           activePathIds[cur.id] = 'found';
@@ -822,6 +829,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#trPrefixBtn').addEventListener('click', function () {
+      if (runner.isLocked()) return;
       var prefix = normalizeWord(wordIn.value);
       if (!prefix) return;
       runner.run(async function (tok) {
@@ -839,7 +847,7 @@ if __name__ == "__main__":
           activePathIds[cur.id] = 'active';
           setLog('沿字符边 "' + ch + '" 定位前缀路径...', '前缀 ' + (i + 1) + '/' + prefix.length);
           render();
-          if (!(await runner.sleep(340, tok))) return;
+          if (!(await runner.sleep(340, tok)) || !runner.isAlive(tok)) return;
         }
 
         var cands = [];
