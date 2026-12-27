@@ -4,7 +4,7 @@
   if (!CSLab) return;
 
   var primitives = CSLab.primitives || (CSLab.primitives = {});
-  var states = { active: '当前', compare: '比较', pivot: '基准', sorted: '已排序', found: '命中', danger: '异常', muted: '排除' };
+  var states = { active: '当前', compare: '比较', pivot: '基准', sorted: '已排序', complete: '已完成', found: '命中', danger: '异常', muted: '排除' };
   var esc = CSLab.escapeHtml;
 
   primitives.createArrayBarView = function (host, options) {

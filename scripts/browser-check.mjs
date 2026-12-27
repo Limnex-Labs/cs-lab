@@ -174,6 +174,55 @@ async function interaction() {
   return '回放实际查询、复制竞态、Dijkstra 错误恢复、进度取消和重试通过';
 }
 
+async function form() {
+  await go('two-pointers', 'opposite');
+  const f = $('[data-algo-input]');
+  const [values, target] = f.querySelectorAll('input');
+  const op = f.querySelector('select');
+  values.value = '1,2,3';
+  target.value = '';
+  for (op.value of ['reverse','sum']) {
+    op.dispatchEvent(new Event('change',{bubbles:true}));
+    f.requestSubmit();
+    check(target.disabled === (op.value === 'reverse'), '条件字段');
+    if (target.disabled) {
+      check(CSLab.seekTo(999), '反转未生成');
+      check($('[data-algo-stage]').querySelectorAll('[data-state="complete"]').length === 3, '反转完成状态');
+    } else check(!CSLab.getRunnerState().total, '求和缺目标');
+  }
+}
+
+function bounds(count, last) {
+  const snap = CSLab.getRunnerState();
+  check(CSLab.seekTo(last ? snap.total - 1 : 0), '无法定位帧');
+  const svg = $('.viz-graph');
+  const box = svg.viewBox.baseVal;
+  const paths = svg.querySelectorAll('.viz-graph-stroke');
+  check(paths.length === count && svg.querySelectorAll('.viz-graph-edge text').length === count, '边或权重数量');
+  const marker = svg.querySelector('marker');
+  const base = svg.getScreenCTM().inverse();
+  let margin = Infinity;
+  function point(x, y, transform, pad = 0) {
+    const p = new DOMPoint(x,y).matrixTransform(transform);
+    margin = Math.min(margin,p.x-box.x-pad,p.y-box.y-pad,box.x+box.width-p.x-pad,box.y+box.height-p.y-pad);
+  }
+  for (const el of svg.querySelectorAll('.viz-graph-stroke, circle, text')) {
+    const b = el.getBBox();
+    const matrix = base.multiply(el.getScreenCTM());
+    const pad = parseFloat(getComputedStyle(el).strokeWidth) / 2;
+    for (const x of [b.x,b.x+b.width]) for (const y of [b.y,b.y+b.height]) point(x,y,matrix,pad);
+    if (!el.matches('path')) continue;
+    check(el.getAttribute('marker-end')?.includes(marker.id), '缺箭头');
+    const len = el.getTotalLength();
+    const end = el.getPointAtLength(len), prev = el.getPointAtLength(len-0.01);
+    const angle = Math.atan2(end.y-prev.y,end.x-prev.x)*180/Math.PI;
+    const transform = matrix.translate(end.x,end.y).rotate(angle).translate(-marker.refX.baseVal.value,-marker.refY.baseVal.value);
+    for (const x of [0,marker.markerWidth.baseVal.value]) for (const y of [0,marker.markerHeight.baseVal.value]) point(x,y,transform);
+  }
+  check(margin >= 0, '图形越界 ' + margin);
+  return [innerWidth,innerHeight,count,CSLab.getRunnerState().cursor,box.x,box.y,box.width,box.height,margin];
+}
+
 try {
   await connect();
   await evaluate(setup);
@@ -189,6 +238,19 @@ try {
     $('#sidebarBackdrop').click();
     return '抽屉断点通过';
   });
+  await evaluate(form);
+  for (const count of [13,25]) {
+    await evaluate(async n => {
+      await go('dijkstra');
+      $('[data-algo-input] textarea').value = Array.from({length:n},(_,i) => (n === 13 ? 'A A ' : 'A B ') + (i+1)).join(';');
+      $('[data-algo-input] input').value = 'A';
+      $('[data-algo-input]').requestSubmit();
+    }, count);
+    for (const [w,h] of [[1280,800],[375,667],[1280,800]]) {
+      await viewport(w,h);
+      for (const last of [false,true]) await evaluate(bounds,count,last);
+    }
+  }
 } finally {
   if (socket?.readyState === WebSocket.OPEN) await send('Browser.close');
   else browser.kill();

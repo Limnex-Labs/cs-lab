@@ -1663,6 +1663,13 @@ if __name__ == "__main__":
     return Math.floor(Math.random() * (max - min + 1)) + min;
   }
 
+  function readValue(control, setLog, randomEmpty, int32) {
+    if (randomEmpty && control.value === '' && !control.validity?.badInput) return randInt(10, 99);
+    var value = CSLab.validator.readInteger(control, int32);
+    if (Number.isNaN(value)) setLog(int32 ? '请输入 32 位有符号整数。' : '请输入安全整数。', '输入无效', 'danger');
+    return value;
+  }
+
   // ==================== 1. 动态数组 ====================
   CSLab.registerVisualizer('array', function (host, helpers) {
     var arr = [12, 27, 45, 63];
@@ -1811,8 +1818,8 @@ if __name__ == "__main__":
 
     host.querySelector('#arrPushBtn').addEventListener('click', function () {
       if (runner.isLocked()) return;
-      var val = parseInt(valInput.value, 10);
-      if (isNaN(val)) val = randInt(10, 99);
+      var val = readValue(valInput, setLog, true, true);
+      if (Number.isNaN(val)) return;
       runner.run(async function (tok) {
         clearHighlights();
 
@@ -1831,13 +1838,13 @@ if __name__ == "__main__":
 
     host.querySelector('#arrInsBtn').addEventListener('click', function () {
       if (runner.isLocked()) return;
-      var val = parseInt(valInput.value, 10);
-      var idx = parseInt(idxInput.value, 10);
-      if (isNaN(val)) val = randInt(10, 99);
+      var idx = CSLab.validator.readInteger(idxInput);
       if (isNaN(idx) || idx < 0 || idx > arr.length) {
         setLog('插入下标必须在 0 ~ ' + arr.length + ' 之间！', '参数校验', 'danger');
         return;
       }
+      var val = readValue(valInput, setLog, true, true);
+      if (Number.isNaN(val)) return;
       runner.run(async function (tok) {
         clearHighlights();
 
@@ -1866,7 +1873,7 @@ if __name__ == "__main__":
 
     host.querySelector('#arrDelBtn').addEventListener('click', function () {
       if (runner.isLocked()) return;
-      var idx = parseInt(idxInput.value, 10);
+      var idx = CSLab.validator.readInteger(idxInput);
       if (arr.length === 0) {
         setLog('数组为空，无法删除！', '提示', 'warn');
         return;
@@ -1900,7 +1907,7 @@ if __name__ == "__main__":
 
     host.querySelector('#arrAccBtn').addEventListener('click', function () {
       if (runner.isLocked()) return;
-      var idx = parseInt(idxInput.value, 10);
+      var idx = CSLab.validator.readInteger(idxInput);
       if (isNaN(idx) || idx < 0 || idx >= arr.length) {
         setLog('访问下标越界！有效范围 0 ~ ' + (arr.length - 1), '越界错误', 'danger');
         render();
@@ -2047,8 +2054,8 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#sllHeadBtn').addEventListener('click', function () {
-      var val = parseInt(valIn.value, 10);
-      if (isNaN(val)) val = randInt(10, 99);
+      var val = readValue(valIn, setLog, true);
+      if (Number.isNaN(val)) return;
       runner.recordInstant(function () {
         var node = { val: val, addr: allocAddr() };
         nodes.unshift(node);
@@ -2060,8 +2067,8 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#sllTailBtn').addEventListener('click', function () {
-      var val = parseInt(valIn.value, 10);
-      if (isNaN(val)) val = randInt(10, 99);
+      var val = readValue(valIn, setLog, true);
+      if (Number.isNaN(val)) return;
       runner.run(async function (tok) {
         for (var i = 0; i < nodes.length; i++) {
           highlightIdx = i;
@@ -2080,13 +2087,14 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#sllInsBtn').addEventListener('click', function () {
-      var val = parseInt(valIn.value, 10);
-      var idx = parseInt(idxIn.value, 10);
-      if (isNaN(val)) val = randInt(10, 99);
+      if (runner.isLocked()) return;
+      var idx = CSLab.validator.readInteger(idxIn);
       if (isNaN(idx) || idx < 0 || idx > nodes.length) {
         setLog('插入位置范围：0 ~ ' + nodes.length, '越界', 'danger');
         return;
       }
+      var val = readValue(valIn, setLog, true);
+      if (Number.isNaN(val)) return;
       runner.run(async function (tok) {
         for (var i = 0; i < idx; i++) {
           highlightIdx = i;
@@ -2105,7 +2113,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#sllDelBtn').addEventListener('click', function () {
-      var target = parseInt(valIn.value, 10);
+      var target = readValue(valIn, setLog, false);
       if (isNaN(target) || !nodes.length) return;
       runner.run(async function (tok) {
         var foundAt = -1;
@@ -2134,7 +2142,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#sllFindBtn').addEventListener('click', function () {
-      var target = parseInt(valIn.value, 10);
+      var target = readValue(valIn, setLog, false);
       if (isNaN(target)) return;
       runner.run(async function (tok) {
         for (var i = 0; i < nodes.length; i++) {
@@ -2277,8 +2285,8 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#dllHeadBtn').addEventListener('click', function () {
-      var val = parseInt(valIn.value, 10);
-      if (isNaN(val)) val = randInt(10, 99);
+      var val = readValue(valIn, setLog, true);
+      if (Number.isNaN(val)) return;
       runner.recordInstant(function () {
         nodes.unshift({ val: val, addr: nextAddr() });
         activeIdx = 0;
@@ -2289,8 +2297,8 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#dllTailBtn').addEventListener('click', function () {
-      var val = parseInt(valIn.value, 10);
-      if (isNaN(val)) val = randInt(10, 99);
+      var val = readValue(valIn, setLog, true);
+      if (Number.isNaN(val)) return;
       runner.recordInstant(function () {
         nodes.push({ val: val, addr: nextAddr() });
         activeIdx = nodes.length - 1;
@@ -2301,7 +2309,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#dllDelBtn').addEventListener('click', function () {
-      var target = parseInt(valIn.value, 10);
+      var target = readValue(valIn, setLog, false);
       if (isNaN(target) || !nodes.length) return;
       runner.run(async function (tok) {
         var found = -1;
@@ -2660,7 +2668,7 @@ if __name__ == "__main__":
     var buf = ['A', 'B', 'C', null, null, null];
     var front = 0;
     var rear = 3; // 指向下一个入队空位
-    var nextLetterCode = 68; // 'D'
+    var nextLetterCode = 69; // 当前建议为 D，下一次显示 E
     var isFalseOverflow = false;
     var logState = { text: '', comp: '', tone: '' };
 
@@ -2760,6 +2768,7 @@ if __name__ == "__main__":
           front: front,
           rear: rear,
           nextLetterCode: nextLetterCode,
+          suggestion: valIn.value,
           isFalseOverflow: isFalseOverflow,
           logState: logState
         };
@@ -2769,6 +2778,7 @@ if __name__ == "__main__":
         front = s.front;
         rear = s.rear;
         nextLetterCode = s.nextLetterCode;
+        valIn.value = s.suggestion;
         isFalseOverflow = Boolean(s.isFalseOverflow);
         setLog(s.logState.text, s.logState.comp, s.logState.tone);
         render();
@@ -2858,7 +2868,7 @@ if __name__ == "__main__":
     host.querySelector('#qResetBtn').addEventListener('click', function () {
       runner.start();
       buf = ['A', 'B', 'C', null, null, null];
-      front = 0; rear = 3; nextLetterCode = 68; valIn.value = 'D';
+      front = 0; rear = 3; nextLetterCode = 69; valIn.value = 'D';
       setLog('已重置顺序队列。提示：连续出队后再入队到下标 6 即可看到“假溢出”。', '就绪');
       render(false);
     });
@@ -3010,8 +3020,8 @@ if __name__ == "__main__":
         setLog('循环队列已真满（size == 8）！请先出队腾出空间。', '队满', 'danger');
         return;
       }
-      var val = parseInt(valIn.value, 10);
-      if (isNaN(val)) val = randInt(10, 99);
+      var val = readValue(valIn, setLog, true);
+      if (Number.isNaN(val)) return;
       runner.recordInstant(function () {
         var writeIdx = rear;
         buf[writeIdx] = val;
@@ -3303,8 +3313,8 @@ if __name__ == "__main__":
 
     host.querySelector('#dqPushFrontBtn').addEventListener('click', function () {
       if (size === CAP) { setLog('双端队列已满 (capacity=8)！', '队满', 'danger'); return; }
-      var val = parseInt(valIn.value, 10);
-      if (isNaN(val)) val = randInt(10, 99);
+      var val = readValue(valIn, setLog, true);
+      if (Number.isNaN(val)) return;
       runner.recordInstant(function () {
         var oldF = front;
         front = (front - 1 + CAP) % CAP;
@@ -3318,8 +3328,8 @@ if __name__ == "__main__":
 
     host.querySelector('#dqPushBackBtn').addEventListener('click', function () {
       if (size === CAP) { setLog('双端队列已满 (capacity=8)！', '队满', 'danger'); return; }
-      var val = parseInt(valIn.value, 10);
-      if (isNaN(val)) val = randInt(10, 99);
+      var val = readValue(valIn, setLog, true);
+      if (Number.isNaN(val)) return;
       runner.recordInstant(function () {
         var writeIdx = rear;
         buf[writeIdx] = val;

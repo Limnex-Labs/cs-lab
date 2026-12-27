@@ -1157,8 +1157,8 @@ if __name__ == "__main__":
 
     host.querySelector('#bstInsBtn').addEventListener('click', function () {
       if (runner.isLocked()) return;
-      var val = parseInt(valIn.value, 10);
-      if (isNaN(val)) return;
+      var val = CSLab.validator.readInteger(valIn);
+      if (Number.isNaN(val)) return setLog('请输入安全整数键。', '输入无效', 'danger');
       runner.run(async function (tok) {
         nodeStates = {}; travSeq = [];
 
@@ -1213,8 +1213,8 @@ if __name__ == "__main__":
 
     host.querySelector('#bstFindBtn').addEventListener('click', function () {
       if (runner.isLocked()) return;
-      var val = parseInt(valIn.value, 10);
-      if (isNaN(val)) return;
+      var val = CSLab.validator.readInteger(valIn);
+      if (Number.isNaN(val)) return setLog('请输入安全整数键。', '输入无效', 'danger');
       runner.run(async function (tok) {
         nodeStates = {}; travSeq = [];
         var cur = root;
@@ -1238,8 +1238,9 @@ if __name__ == "__main__":
 
     host.querySelector('#bstDelBtn').addEventListener('click', function () {
       if (runner.isLocked()) return;
-      var key = parseInt(valIn.value, 10);
-      if (isNaN(key) || !root) return;
+      var key = CSLab.validator.readInteger(valIn);
+      if (Number.isNaN(key)) return setLog('请输入安全整数键。', '输入无效', 'danger');
+      if (!root) return;
       runner.run(async function (tok) {
         nodeStates = {}; travSeq = [];
 

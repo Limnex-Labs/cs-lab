@@ -309,8 +309,9 @@ if __name__ == "__main__":
       parent = [];
       rank = [];
       for (var i = 0; i < N; i++) { parent.push(i); rank.push(0); }
-      parent[1] = 0; rank[0] = 1;
-      parent[2] = 1; rank[0] = 2;
+      parent[3] = 0; rank[0] = 1;
+      parent[2] = 1; rank[1] = 1;
+      parent[1] = 0; rank[0] = 2;
       parent[5] = 4; rank[4] = 1;
       nodeStates = {};
     }
@@ -760,13 +761,15 @@ if __name__ == "__main__":
     });
 
     function normalizeWord(raw) {
-      return String(raw || '').toLowerCase().replace(/[^a-z]/g, '');
+      if (/^[a-zA-Z]+$/.test(raw)) return raw.toLowerCase();
+      setLog('请输入纯英文字母单词！', '输入无效', 'danger');
+      return '';
     }
 
     host.querySelector('#trInsBtn').addEventListener('click', function () {
       if (runner.isLocked()) return;
       var word = normalizeWord(wordIn.value);
-      if (!word) { setLog('请输入纯英文字母单词！', '输入无效', 'danger'); return; }
+      if (!word) return;
       runner.run(async function (tok) {
         activePathIds = {}; activePathIds[root.id] = 'active';
         matchedWords = [];

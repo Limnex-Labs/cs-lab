@@ -759,6 +759,7 @@
         } else if (value && typeof value === 'object') value = JSON.stringify(value);
         control.value = value == null ? '' : value;
       });
+      updateFields();
       build(selected.input);
     }
 
@@ -784,12 +785,22 @@
 
     function onPresetChange() { applyPreset(presetSelect.value); }
 
+    function updateFields() {
+      fields.forEach(function (field) {
+        var control = fieldControls.get(field.key);
+        if (!control || !field.enabledWhen) return;
+        var when = field.enabledWhen;
+        control.disabled = fieldControls.get(when.key)?.value !== when.value;
+      });
+    }
+
     function onSubmit(event) {
       event.preventDefault();
+      updateFields();
       var input = Object.assign({}, currentPreset && currentPreset.input);
       for (var field of fields) {
         var control = fieldControls.get(field.key);
-        if (!control) continue;
+        if (!control || control.disabled) continue;
         var raw = control.value;
         var parser = ctx.validator[fieldParsers[field.type]];
         var result = { ok: true, data: raw };
@@ -837,6 +848,7 @@
           control.placeholder = field.placeholder || '';
         }
         if (field.hint) control.title = field.hint;
+        if (field.type === 'graph') label.append('显式顶点 JSON 中整数端点为下标，字符串为名称（如 "1"）。');
         label.appendChild(control);
         form.appendChild(label);
         fieldControls.set(field.key, control);
@@ -851,6 +863,7 @@
     }
     presetSelect.addEventListener('change', onPresetChange);
     form.addEventListener('submit', onSubmit);
+    form.addEventListener('change', updateFields);
     setSubmode(submode);
 
     return {
@@ -859,6 +872,7 @@
       destroy: function () {
         presetSelect.removeEventListener('change', onPresetChange);
         form.removeEventListener('submit', onSubmit);
+        form.removeEventListener('change', updateFields);
         player.destroy();
         if (stage) stage.destroy();
         aux.destroy();

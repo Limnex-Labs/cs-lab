@@ -332,3 +332,189 @@ test('确认全量重置后写失败可重试，不复活旧记录', () => {
     assert.equal(p.getSummary().unsaved, false);
   }
 });
+
+for (const [id, field, commands, mode] of [
+  ['array','arrVal',['arrPush','arrIns']],
+  ['singly-linked-list','sllVal',['sllHead','sllTail','sllIns','sllDel','sllFind']],
+  ['doubly-linked-list','dllVal',['dllHead','dllTail','dllDel']],
+  ['queue','cqVal',['cqEnq'],'circular'],
+  ['deque','dqVal',['dqPushFront','dqPushBack']],
+]) {
+  test(id + ' 各数值入口只接受完整整数，区分空值和 badInput', async () => {
+    const [lo, hi] = id === 'array' ? [-2147483648,2147483647] : [Number.MIN_SAFE_INTEGER,Number.MAX_SAFE_INTEGER];
+    for (const command of commands) {
+      const write = !/Del|Find/.test(command);
+      for (const raw of [lo,hi,lo-1,hi+1,'1e2','1.5','','bad']) {
+        const m = mount(id, mode);
+        const input = m.el('#' + field);
+        input.validity.badInput = raw === 'bad';
+        input.value = raw === 'bad' ? '' : String(raw);
+        let draws = 0;
+        const random = runInContext('Math', m.win);
+        random.random = () => { draws++; return 0.5; };
+        const before = m.snapshot();
+        m.click(command);
+        await m.finish();
+        const after = m.snapshot();
+        const valid = [lo,hi,'1e2'].includes(raw) || (write && raw === '');
+        assert.equal(m.state().total > 0, valid, command + ' ' + raw);
+        if (!valid) {
+          assert.equal(draws, 0);
+          assert.ok(after.logState.text && after.logState.text !== before.logState.text);
+          assert.deepEqual({ ...after, logState: null }, { ...before, logState: null });
+        } else if (write) {
+          const values = after.arr ?? after.buf ?? after.nodes.map(n => n.val);
+          assert.ok(values.includes(raw === '' ? 55 : Number(raw)), command);
+          if (raw === '') assert.equal(draws, id.includes('linked-list') ? 2 : 1); // 链表还会生成地址
+        }
+      }
+    }
+  });
+}
+
+test('下标开闭区间与回退中的非法提交', async () => {
+  for (const [id, cmd, key] of [['array','arrIns','arrIdx'],['array','arrDel','arrIdx'],['singly-linked-list','sllIns','sllIdx']]) {
+    const m = mount(id);
+    const field = m.el('#' + key);
+    for (field.value of ['','1.5','-1','5','4']) {
+      m.click(cmd);
+      if (field.value !== '4' || cmd === 'arrDel') assert.equal(m.state().total, 0);
+    }
+    await m.finish();
+    if (cmd !== 'arrDel') assert.equal((m.snapshot().arr ?? m.snapshot().nodes).length, 5);
+    else { m.click('arrAcc'); assert.equal(m.state().total, 0); }
+    m.click(cmd.slice(0, -3) + 'Reset');
+    field.value = '1';
+    m.click(cmd);
+    await flush();
+    for (const done of [false,true]) {
+      if (done) await m.finish();
+      else if (id === 'array') {
+        while (!m.snapshot().arr.includes(null) && new Set(m.snapshot().arr).size === m.snapshot().arr.length) {
+          assert.ok(m.app.stepNext());
+          await flush();
+        }
+      }
+      assert.ok(m.app.stepPrev());
+      const before = [m.state(),m.snapshot()];
+      for (field.value of ['','-1','1.5','6']) {
+        m.click(cmd);
+        assert.deepEqual([m.state(),m.snapshot()], before);
+      }
+      m.app.stepNext();
+    }
+    const ref = mount(id);
+    ref.el('#' + key).value = '1';
+    ref.click(cmd);
+    await ref.finish();
+    const values = s => s.arr ?? s.nodes.map(n => n.val);
+    assert.deepEqual(values(m.snapshot()), values(ref.snapshot()));
+  }
+});
+
+test('BST、Trie 拒绝非法输入，支持指数和大写', async () => {
+  const b = mount('bst');
+  b.el('#bstVal').value = '30.5';
+  b.click('bstDel');
+  assert.equal(b.state().total, 0);
+  for (const cmd of ['bstIns','bstFind','bstDel']) {
+    b.el('#bstVal').value = cmd === 'bstIns' ? '1e2' : '100';
+    b.click(cmd);
+    await b.finish();
+    assert.equal(inorder(b.snapshot().root).includes(100), cmd !== 'bstDel');
+  }
+  const t = mount('trie');
+  for (const cmd of ['trSearch','trIns','trPrefix']) {
+    for (t.el('#trWord').value of ['car1','','ca-r','大a']) {
+      t.click(cmd);
+      assert.equal(t.state().total, 0);
+    }
+  }
+  t.el('#trWord').value = 'CAR';
+  t.click('trSearch');
+  await t.finish();
+  assert.deepEqual(t.snapshot().matchedWords, ['car']);
+});
+
+test('队列建议值跟随历史', () => {
+  const m = mount('queue');
+  const input = m.el('#qVal');
+  assert.equal(input.value, 'D');
+  for (const value of ['E','F']) {
+    m.click('qEnq');
+    assert.equal(input.value, value);
+  }
+  m.app.stepPrev();
+  assert.equal(input.value, 'E');
+  m.app.stepNext();
+  assert.equal(input.value, 'F');
+  m.click('qReset');
+  assert.equal(input.value, 'D');
+});
+
+test('并查集秩、分量大小和压缩', async () => {
+  const m = mount('union-find');
+  const components = p => p.filter((v,i) => i === v).length;
+  for (let pass = 0; pass < 2; pass++) {
+    const { parent, rank } = m.snapshot();
+    const root = i => parent[i] === i ? i : root(parent[i]);
+    parent.forEach((p, i) => {
+      if (p !== i) assert.ok(rank[p] > rank[i]);
+      else assert.ok(parent.filter(v => root(v) === i).length >= 2 ** rank[i]);
+    });
+    m.el('#ufA').value = '2';
+    assert.notEqual(parent[2], root(2));
+    m.click('ufFind');
+    await m.finish();
+    assert.equal(m.snapshot().parent[2], root(2));
+    assert.equal(components(m.snapshot().parent), components(parent));
+    m.click('ufReset');
+  }
+});
+
+test('图输入区分权重、数字下标和字符串名称', () => {
+  const parse = lab().app.validator.parseGraph;
+  assert.match(parse('A B 42').message, /第 1/);
+  assert.equal(parse('A B 42',{weighted:true}).data.edges[0].w, 42);
+  assert.ok(parse(JSON.stringify(parse('A B').data)).ok);
+  for (const edge of [[1,0],['1','0'],[5,6]]) {
+    const result = parse(JSON.stringify({nodes:[1,0], edges:[edge]}));
+    if (edge[0] === 5) assert.match(result.message, /字符串.*"/);
+    else assert.deepEqual(clone(result.data.edges[0]), edge[0] === 1 ? {u:1,v:0,w:1} : {u:0,v:1,w:1});
+  }
+});
+
+test('12 个生成器截断，压缩和反转保留各行语义', () => {
+  const { app, load } = lab();
+  load('registry/topic-index');
+  for (const file of ['linear-tech','graph-basic']) load('modules/basic-algo/' + file + '.bundle');
+  const topics = app.getTopics().filter(t => app.getAlgoVisualizer(t.id));
+  assert.equal(topics.length, 12);
+  for (const topic of topics) {
+    const p = topic.presets[0];
+    const build = maxSteps => app.getAlgoVisualizer(topic.id).buildFrames(p.input, { submode: p.submode, maxSteps });
+    const n = build().frames.length - 1;
+    for (const limit of [0,1,n-1,n]) {
+      const tape = build(limit);
+      assert.equal(tape.frames.length, limit + 1, topic.id);
+      assert.equal(tape.truncated, limit < n, topic.id);
+      tape.frames.forEach((f, i) => assert.equal(f.stepIndex, i));
+    }
+  }
+  const last = (id, input, submode) => clone(app.getAlgoVisualizer(id).buildFrames(input,{submode}).frames.at(-1).stageState);
+  const rows = last('coordinate-compression',{values:[30,10,30,20]});
+  for (const [index, values, mark] of [[0,[30,10,30,20]], [1,[10,20,30,30],'sorted'], [3,[2,0,2,1],'complete']]) {
+    assert.deepEqual(rows[index].data.items.map(item => item.value), values);
+    if (mark) assert.ok(rows[index].data.items.every(item => item.state === mark));
+  }
+  const reverse = last('two-pointers',{values:[1,2,3],operation:'reverse'},'opposite')[0].data.items;
+  assert.deepEqual(reverse.map(i => i.value), [3,2,1]);
+  assert.ok(reverse.every(i => i.state === 'complete'));
+  load('modules/advanced-algo/dp-complex.bundle');
+  for (const id of ['prefix-sum','digit-dp']) {
+    const p = app.getTopicById(id).presets[0];
+    const frames = app.getAlgoVisualizer(id).buildFrames(p.input,{submode:p.submode}).frames;
+    assert.doesNotMatch(JSON.stringify(frames), /"state":"sorted"/);
+    assert.match(JSON.stringify(frames), /"state":"complete"/);
+  }
+});

@@ -469,7 +469,7 @@
           items: digits.map((value, i) => ({
             value: i < prefix.length ? prefix[i] : i === pos && d !== undefined ? d : '—',
             indexLabel: `${i} · 上界 ${value}`,
-            state: i === pos ? (reject ? 'danger' : 'active') : i < prefix.length ? 'sorted' : 'default'
+            state: i === pos ? (reject ? 'danger' : 'active') : i < prefix.length ? 'complete' : 'default'
           })),
           pointers: pos < digits.length ? [{ index: pos, label: 'pos', colorRole: 'primary' }] : []
         },
