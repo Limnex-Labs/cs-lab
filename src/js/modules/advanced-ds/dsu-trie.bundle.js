@@ -158,7 +158,7 @@ if __name__ == "__main__":
       },
       cpp: {
         noStdlibNotice: 'C++ STL 没有直接可用的字典树封装。',
-        underlyingHeaders: ['<cassert>', '<algorithm>', '<unordered_map>', '<string>', '<vector>'],
+        underlyingHeaders: ['<cassert>', '<algorithm>', '<unordered_map>', '<string>', '<vector>', '<memory>'],
         templateCode:
 `#include <cassert>
 #include <algorithm>
@@ -166,38 +166,40 @@ if __name__ == "__main__":
 #include <string>
 #include <vector>
 
+#include <memory>
+
 class UnicodeTrie {
     struct Node {
-        std::unordered_map<char, Node*> children;
+        std::unordered_map<char, std::unique_ptr<Node>> children;
         bool isEnd = false;
     };
-    Node* root_ = new Node();
+    Node root_;
 
-    void dfs(Node* cur, std::string& path, std::vector<std::string>& out) const {
+    void dfs(const Node* cur, std::string& path, std::vector<std::string>& out) const {
         if (cur->isEnd) out.push_back(path);
         for (auto& kv : cur->children) {
             path.push_back(kv.first);
-            dfs(kv.second, path, out);
+            dfs(kv.second.get(), path, out);
             path.pop_back();
         }
     }
 
 public:
     void insert(const std::string& w) {
-        Node* cur = root_;
+        Node* cur = &root_;
         for (char c : w) {
-            if (!cur->children.count(c)) cur->children[c] = new Node();
-            cur = cur->children[c];
+            if (!cur->children.count(c)) cur->children[c] = std::make_unique<Node>();
+            cur = cur->children[c].get();
         }
         cur->isEnd = true;
     }
 
     std::vector<std::string> suggest(const std::string& prefix) const {
-        Node* cur = root_;
+        const Node* cur = &root_;
         for (char c : prefix) {
             auto it = cur->children.find(c);
             if (it == cur->children.end()) return {};
-            cur = it->second;
+            cur = it->second.get();
         }
         std::vector<std::string> out;
         std::string path = prefix;

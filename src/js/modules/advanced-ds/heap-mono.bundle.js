@@ -125,7 +125,8 @@ int main() {
     BinaryHeap maxHeap(true);
     maxHeap.push(12);
     maxHeap.push(35);
-    assert(maxHeap.pop() == 35);
+    const int firstMax = maxHeap.pop();
+    assert(firstMax == 35);
     return 0;
 }`
       },
@@ -217,7 +218,8 @@ if __name__ == "__main__":
     max_heap = BinaryHeap(max_heap=True)
     for value in (35, 12, 7):
         max_heap.push(value)
-    assert max_heap.pop() == 35`
+    first_max = max_heap.pop()
+    assert first_max == 35`
       },
       scenarios: [
         { title: '海量数据 Top-K 问题', tag: '大数据', why: '10 亿个数里找前 100 大，只需维持容量为 100 的小顶堆，空间 O(K) 无需全排序。', example: '热搜榜前 50 名、高频关键词统计、性能慢查询 Top 10。' },

@@ -61,6 +61,15 @@ int main() {
 #include <iostream>
 #include <stdexcept>
 
+#include <climits>
+
+/// 正容量翻倍，结果超出 int 时在分配前拒绝。
+int nextCapacity(int cap)
+{
+    if (cap <= 0 || cap > INT_MAX / 2) throw std::length_error("invalid growth");
+    return cap * 2;
+}
+
 class DynamicArray {
     int* data_;
     int size_;
@@ -76,18 +85,24 @@ class DynamicArray {
 
 public:
     explicit DynamicArray(int initCap = 4)
-        : data_(new int[initCap]), size_(0), cap_(initCap) {}
+        : data_(nullptr), size_(0), cap_(initCap == 0 ? 1 : initCap)
+    {
+        if (cap_ < 0) throw std::invalid_argument("negative capacity");
+        data_ = new int[cap_];
+    }
+    DynamicArray(const DynamicArray&) = delete;
+    DynamicArray& operator=(const DynamicArray&) = delete;
 
     ~DynamicArray() { delete[] data_; }
 
     void pushBack(int val) {
-        if (size_ == cap_) resize(cap_ * 2); // 满容则2倍扩容
+        if (size_ == cap_) resize(nextCapacity(cap_)); // 满容则2倍扩容
         data_[size_++] = val;
     }
 
     void insertAt(int idx, int val) {
         if (idx < 0 || idx > size_) throw std::out_of_range("index out of range");
-        if (size_ == cap_) resize(cap_ * 2);
+        if (size_ == cap_) resize(nextCapacity(cap_));
         for (int i = size_; i > idx; --i) data_[i] = data_[i - 1]; // 整体后移
         data_[idx] = val;
         ++size_;
@@ -258,6 +273,10 @@ class SinglyLinkedList {
     ListNode* head_ = nullptr;
 
 public:
+    SinglyLinkedList() = default;
+    SinglyLinkedList(const SinglyLinkedList&) = delete;
+    SinglyLinkedList& operator=(const SinglyLinkedList&) = delete;
+
     ~SinglyLinkedList() {
         while (head_) {
             ListNode* tmp = head_;
@@ -448,7 +467,15 @@ int main() {
         ],
         customCode:
 `#include <cassert>
+#include <memory>
+class DoublyLinkedList;
 struct DNode {
+private:
+    friend class DoublyLinkedList;
+    const DoublyLinkedList* owner = nullptr;
+public:
+    DNode(const DNode&) = delete;
+    DNode& operator=(const DNode&) = delete;
     int val;
     DNode* prev;
     DNode* next;
@@ -461,11 +488,17 @@ class DoublyLinkedList {
 
 public:
     DoublyLinkedList() {
-        head = new DNode();
-        tail = new DNode();
+        auto first = std::make_unique<DNode>();
+        auto last = std::make_unique<DNode>();
+        head = first.release();
+        tail = last.release();
+        head->owner = tail->owner = this;
         head->next = tail;
         tail->prev = head;
     }
+
+    DoublyLinkedList(const DoublyLinkedList&) = delete;
+    DoublyLinkedList& operator=(const DoublyLinkedList&) = delete;
 
     ~DoublyLinkedList() {
         DNode* cur = head;
@@ -476,19 +509,24 @@ public:
         }
     }
 
-    void pushFront(int val) { insertAfter(head, val); }
-    void pushBack(int val)  { insertAfter(tail->prev, val); }
+    // 返回本表位置，摘除后句柄失效，不得继续使用。
+    DNode* pushFront(int val) { return insertAfter(head, val); }
+    DNode* pushBack(int val)  { return insertAfter(tail->prev, val); }
 
-    void insertAfter(DNode* node, int val) {
+    DNode* insertAfter(DNode* node, int val)
+    {
+        if (!node || node->owner != this || node == tail) return nullptr;
         DNode* cur = new DNode(val);
+        cur->owner = this;
         cur->prev = node;
         cur->next = node->next;
         node->next->prev = cur;
         node->next = cur;
+        return cur;
     }
 
     void removeNode(DNode* node) {
-        if (node == head || node == tail) return;
+        if (!node || node->owner != this || node == head || node == tail) return;
         node->prev->next = node->next;
         node->next->prev = node->prev;
         delete node;
@@ -497,19 +535,13 @@ public:
 
 int main() {
     DoublyLinkedList list;
-    list.pushFront(10);
-    list.pushBack(30);
-
-    // 直接观察 insertAfter 与 removeNode 如何维护一对已知相邻节点。
-    DNode left(10), right(30);
-    left.next = &right;
-    right.prev = &left;
-    list.insertAfter(&left, 20);
-    DNode* middle = left.next;
-    assert(middle->val == 20 && middle->prev == &left && right.prev == middle);
+    DNode* left = list.pushFront(10);
+    DNode* right = list.pushBack(30);
+    DNode* middle = list.insertAfter(left, 20);
+    assert(middle->val == 20 && middle->prev == left && right->prev == middle);
 
     list.removeNode(middle);
-    assert(left.next == &right && right.prev == &left);
+    assert(left->next == right && right->prev == left);
     return 0;
 }`
       },
@@ -549,11 +581,14 @@ assert list(cache) == ["c", "a"]`,
         self.val = val
         self.prev = None
         self.next = None
+        self.owner: object | None = None
 
 class DoublyLinkedList:
     def __init__(self) -> None:
         self.head = DNode()  # 虚拟头哨兵
         self.tail = DNode()  # 虚拟尾哨兵
+        self._owner = object()
+        self.head.owner = self.tail.owner = self._owner
         self.head.next = self.tail
         self.tail.prev = self.head
 
@@ -564,7 +599,10 @@ class DoublyLinkedList:
         return self._insert_between(self.tail.prev, self.tail, val)
 
     def _insert_between(self, left: DNode, right: DNode, val: int) -> DNode:
+        if left.owner is not self._owner or right.owner is not self._owner or left.next is not right or right.prev is not left:
+            raise ValueError("插入位置必须是本表相邻节点")
         node = DNode(val)
+        node.owner = self._owner
         node.prev = left
         node.next = right
         left.next = node
@@ -572,10 +610,11 @@ class DoublyLinkedList:
         return node
 
     def remove_node(self, node: DNode) -> None:
-        if node is self.head or node is self.tail:
+        if node.owner is not self._owner or node is self.head or node is self.tail:
             return
         node.prev.next = node.next
         node.next.prev = node.prev
+        node.prev = node.next = node.owner = None
 
 if __name__ == "__main__":
     nodes = DoublyLinkedList()
@@ -944,6 +983,10 @@ assert served == ["客户1", "客户2", "客户3"]`,
 `class NaiveArrayQueue:
     """演示朴素顺序数组队列为何会产生【假溢出】"""
     def __init__(self, cap: int = 6) -> None:
+        if isinstance(cap, bool) or not isinstance(cap, int):
+            raise TypeError("容量必须是整数")
+        if cap <= 0:
+            raise ValueError("容量必须为正")
         self.cap = cap
         self.buf = [None] * cap
         self.front = 0
@@ -951,6 +994,8 @@ assert served == ["客户1", "客户2", "客户3"]`,
 
     def enqueue(self, val: int) -> None:
         if self.rear == self.cap:
+            if self.front == 0:
+                raise OverflowError("队列真满：全部槽位已占用")
             raise OverflowError("发生假溢出：rear 已到尾部，即使 front 前面有空位也无法再插入！")
         self.buf[self.rear] = val
         self.rear += 1
@@ -1028,6 +1073,12 @@ if __name__ == "__main__":
 #include <vector>
 
 // C++ 标准库未单独提供定容循环队列，但用 vector 只需十几行即可封装 RingBuffer
+/// 正容量环形数组的前一格，避免有符号加法溢出。
+constexpr int previousIndex(int idx, int cap)
+{
+    return idx == 0 ? cap - 1 : idx - 1;
+}
+
 class CircularQueue {
     std::vector<int> buf_;
     int head_ = 0, tail_ = 0, count_ = 0, cap_;
@@ -1051,7 +1102,7 @@ public:
     }
 
     int Front() const { return isEmpty() ? -1 : buf_[head_]; }
-    int Rear() const  { return isEmpty() ? -1 : buf_[(tail_ - 1 + cap_) % cap_]; }
+    int Rear() const  { return isEmpty() ? -1 : buf_[previousIndex(tail_, cap_)]; }
     bool isEmpty() const { return count_ == 0; }
     bool isFull() const  { return count_ == cap_; }
 };
@@ -1067,11 +1118,13 @@ int main() {
     return 0;
 }`,
             tips: [
-              '计算队尾最后一个有效元素下标时，千万别直接写 tail - 1！当 tail == 0 时会得到 -1 越界，正确写法是 (tail - 1 + cap) % cap。',
+              'C++ 回退一格用 idx == 0 ? cap - 1 : idx - 1，先加容量可能使有符号整数溢出。',
               '当容量 cap 选为 2 的幂（如 1024）时，工程上常用位运算 idx & (cap - 1) 替代 % cap，速度更快。'
             ],
             customCode:
 `#include <cassert>
+#include <climits>
+#include <stdexcept>
 // 预留1个空位法（无需维护 count 变量）：实际可用容量为 cap - 1
 class RingBufferReserveOne {
     int* buf_;
@@ -1081,7 +1134,13 @@ class RingBufferReserveOne {
 
 public:
     explicit RingBufferReserveOne(int maxItems)
-        : buf_(new int[maxItems + 1]), cap_(maxItems + 1) {}
+    {
+        if (maxItems <= 0 || maxItems == INT_MAX) throw std::invalid_argument("invalid capacity");
+        cap_ = maxItems + 1;
+        buf_ = new int[cap_];
+    }
+    RingBufferReserveOne(const RingBufferReserveOne&) = delete;
+    RingBufferReserveOne& operator=(const RingBufferReserveOne&) = delete;
 
     ~RingBufferReserveOne() { delete[] buf_; }
 
@@ -1145,12 +1204,16 @@ print("覆盖式环形缓冲:", list(ring))
 assert list(ring) == [20, 30, 40]`,
             tips: [
               '注意区分语义：collections.deque(maxlen=k) 在队列满后继续 append 会静默覆盖最老元素；如果需要“满时拒绝插入”，请使用下方的取模循环队列类。',
-              'Python 中 (-1) % 8 等于 7（不同于 C++ 的 -1），但写 (tail - 1 + cap) % cap 依然是更易移植的好习惯。'
+              'Python 在正容量下可写 (tail - 1) % cap，例如 (-1) % 8 等于 7。移植到 C++ 时需单独处理零下标。'
             ],
             customCode:
 `class CircularQueue:
     """严格容量限制的循环队列（count 计数法，不浪费槽位）"""
     def __init__(self, k: int) -> None:
+        if isinstance(k, bool) or not isinstance(k, int):
+            raise TypeError("容量必须是整数")
+        if k <= 0:
+            raise ValueError("容量必须为正")
         self.cap = k
         self.buf = [None] * k
         self.front = 0
@@ -1200,7 +1263,7 @@ if __name__ == "__main__":
           keyTakeaway: '把直排数组掰弯成圆环，(index + 1) % cap 让前头腾出的位子立刻循环再用。',
           pitfalls: [
             '没有额外记录 size 且也没预留一个空位，导致根本分不清 front == rear 到底是“空”还是“满”。',
-            'C++ 中做减法回退下标 (idx - 1) % cap 时忘记先 + cap，产生负数下标越界崩溃。'
+            'C++ 的负余数不能用作下标，先加 cap 又可能发生有符号溢出。用 idx == 0 ? cap - 1 : idx - 1 回退。'
           ]
         }
       }
@@ -1267,6 +1330,12 @@ int main() {
 #include <vector>
 
 // 基于环形数组实现的双向队列
+/// 正容量环形数组的前一格，避免有符号加法溢出。
+constexpr int previousIndex(int idx, int cap)
+{
+    return idx == 0 ? cap - 1 : idx - 1;
+}
+
 class CircularDeque {
     std::vector<int> buf_;
     int head_ = 0, tail_ = 0, size_ = 0, cap_;
@@ -1276,7 +1345,7 @@ public:
 
     bool pushFront(int x) {
         if (size_ == cap_) return false;
-        head_ = (head_ - 1 + cap_) % cap_; // 头部先退一格再写入
+        head_ = previousIndex(head_, cap_); // 头部先退一格再写入
         buf_[head_] = x;
         ++size_;
         return true;
@@ -1300,7 +1369,7 @@ public:
 
     int popBack() {
         if (size_ == 0) throw std::runtime_error("empty");
-        tail_ = (tail_ - 1 + cap_) % cap_;
+        tail_ = previousIndex(tail_, cap_);
         --size_;
         return buf_[tail_];
     }
@@ -1352,6 +1421,10 @@ assert list(dq) == [20, 30]`,
         customCode:
 `class CircularDeque:
     def __init__(self, cap: int = 8) -> None:
+        if isinstance(cap, bool) or not isinstance(cap, int):
+            raise TypeError("容量必须是整数")
+        if cap <= 0:
+            raise ValueError("容量必须为正")
         self.cap = cap
         self.buf = [None] * cap
         self.front = 0
