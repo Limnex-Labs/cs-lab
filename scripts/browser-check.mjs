@@ -223,6 +223,77 @@ function bounds(count, last) {
   return [innerWidth,innerHeight,count,CSLab.getRunnerState().cursor,box.x,box.y,box.width,box.height,margin];
 }
 
+async function sweep() {
+  check(CSLab.progress.getStatus('S02') === 'learning' && CSLab.progress.getStatus('S01') === 'unstarted', '刷新丢失进度');
+  let routes = 0, presets = 0, submissions = 0, frames = 0;
+  const errors = [];
+  window.addEventListener('error', event => errors.push(event.message));
+  window.addEventListener('unhandledrejection', event => errors.push(String(event.reason)));
+  for (const entry of CSLab.getTopicIndex()) {
+    const modes = entry.submodes?.length ? entry.submodes.map(m => m.key) : [null];
+    for (const mode of modes) {
+      await go(entry.id, mode);
+      check($('#vizMountHost').childElementCount && !$('#retryBundle'), '未挂载');
+      routes++;
+      if (entry.kind !== 'algo') continue;
+      const topic = CSLab.getTopicById(entry.id);
+      const select = $('[data-algo-presets]');
+      const form = $('[data-algo-input]');
+      const options = topic.presets.filter(p => !p.submode || p.submode === mode);
+      check(options.length && options.length === select.options.length, '预设数量');
+      for (const p of options) {
+        select.value = p.id;
+        select.dispatchEvent(new Event('change'));
+        const first = CSLab.getRunnerState();
+        check(select.value === p.id && first.cursor === 0 && first.total >= 2 && !$('.algo-layout').hidden, '首帧 ' + p.id);
+        frames += first.total;
+        check(CSLab.seekTo(first.total - 1) && CSLab.getRunnerState().cursor === first.total - 1, '末帧 ' + p.id);
+        presets++;
+        if (form.querySelector('button[type=submit]')) {
+          form.requestSubmit();
+          const fresh = CSLab.getRunnerState();
+          check(fresh.cursor === 0 && fresh.total === first.total, '回填 ' + p.id + ' ' + $('[data-algo-status]').textContent);
+          submissions++;
+        }
+      }
+    }
+  }
+  check(routes === 90 && presets === 222, '入口或预设遗漏');
+  check(!errors.length, errors.join('、'));
+  return { routes, presets, submissions, frames, errors };
+}
+
+async function timers() {
+  // 仅跟踪应用创建的延时，轮询使用原生计时器。
+  const native = window.setTimeout, cancel = window.clearTimeout;
+  const active = new Set();
+  window.setTimeout = (fn, delay, ...args) => {
+    const id = native(() => { active.delete(id); fn(...args); }, delay);
+    active.add(id);
+    return id;
+  };
+  window.clearTimeout = id => { active.delete(id); cancel(id); };
+  window.tick = () => new Promise(resolve => native(resolve, 0));
+  CSLab.setPlayMode('auto');
+  for (const id of ['array','bst','trie','dijkstra']) {
+    await go(id);
+    if (id === 'array') $('#arrDelBtn').click();
+    if (id === 'bst') { $('#bstVal').value = '45'; $('#bstInsBtn').click(); }
+    if (id === 'trie') { $('#trWord').value = 'xyz'; $('#trInsBtn').click(); }
+    await tick();
+    check(active.size === 1, '在播计时器 ' + active.size);
+    CSLab.setPlayMode('step');
+    check(!active.size, '单步计时器残留');
+    CSLab.setPlayMode('auto');
+    check(active.size === 1, '自动计时器重复');
+    CSLab.navigateToOverview();
+    while ($('#vizMountHost')) await tick();
+    await tick();
+    check(!active.size && !CSLab.getRunnerState().total, id + ' 离页残留');
+  }
+  return '切页与单步/自动切换无残留计时器';
+}
+
 try {
   await connect();
   await evaluate(setup);
@@ -251,6 +322,17 @@ try {
       for (const last of [false,true]) await evaluate(bounds,count,last);
     }
   }
+  await send('Page.reload', { ignoreCache: true });
+  for (let i = 0; i < 100; i++) {
+    await wait(50);
+    const { result } = await send('Runtime.evaluate', {
+      expression: 'document.readyState === "complete" && !!window.CSLab && !window.go'
+    });
+    if (result.value) break;
+  }
+  await evaluate(setup);
+  await evaluate(sweep);
+  await evaluate(timers);
 } finally {
   if (socket?.readyState === WebSocket.OPEN) await send('Browser.close');
   else browser.kill();

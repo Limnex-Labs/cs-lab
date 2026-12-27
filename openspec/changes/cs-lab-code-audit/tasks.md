@@ -80,6 +80,6 @@
 
 ## 6. 联合验收
 
-- [ ] 6.1 运行 node --test scripts/*.test.mjs 和 node scripts/verify-all.mjs --strict，确认所有测试通过、156 段示例无回退、222 个模式预设组合均可生成，记录实际统计。
-- [ ] 6.2 用本地浏览器从 index.html 访问 90 个入口组合，检查预设回填、首末帧、进度刷新、窄屏和切页后计时器清理，保存结果及未测项。
+- [x] 6.1 运行 node --test scripts/*.test.mjs 和 node scripts/verify-all.mjs --strict，确认所有测试通过、156 段示例无回退、222 个模式预设组合均可生成，记录实际统计。
+- [x] 6.2 用本地浏览器从 index.html 访问 90 个入口组合，检查预设回填、首末帧、进度刷新、窄屏和切页后计时器清理，保存结果及未测项。
 - [ ] 6.3 复查 52 项 AC 与差异范围，运行 openspec validate cs-lab-code-audit --strict --json。排除 AUD-043、文档、工作流和权限改动，复核 #2 重叠，提交独立 Code PR 并保持未合并。
