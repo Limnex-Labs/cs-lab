@@ -27,9 +27,9 @@
 
 ## 3. 阶段 3：全量验证与收尾
 
-- [ ] 3.1 在同一实施头运行 `node --test scripts/*.test.mjs` 和 `node scripts/verify-all.mjs --strict`，按 V03 对照原 60 项、全部新增项、156 段代码和四项严格检查的退出码与覆盖数。
-- [ ] 3.2 在该头运行 `node scripts/browser-check.mjs`，核对 Edge 四视口、两种主题各 90 路由和 222 组预设，复查短帧高占比专题、数据结构历史态及原 375px 场景，保留尺寸与失败诊断。按固定清单在 Edge 另跑自定义与补样，核对每处预期决策的可见文字、活动行和状态。
-- [ ] 3.3 对照四份主规格 52 项、70 场景及本变更逐条列证，重跑 `openspec validate cs-lab-enhancements --strict --json` 和差异检查。核实 #2 隔离、五项风险和未合并状态，列明待独立验收项。
+- [x] 3.1 在同一实施头运行 `node --test scripts/*.test.mjs` 和 `node scripts/verify-all.mjs --strict`，按 V03 对照原 60 项、全部新增项、156 段代码和四项严格检查的退出码与覆盖数。
+- [x] 3.2 在该头运行 `node scripts/browser-check.mjs`，核对 Edge 四视口、两种主题各 90 路由和 222 组预设，复查短帧高占比专题、数据结构历史态及原 375px 场景，保留尺寸与失败诊断。按固定清单在 Edge 另跑自定义与补样，核对每处预期决策的可见文字、活动行和状态。
+- [x] 3.3 对照四份主规格 52 项、70 场景及本变更逐条列证，重跑 `openspec validate cs-lab-enhancements --strict --json` 和差异检查。核实 #2 隔离、五项风险和未合并状态，列明待独立验收项。
 
 ## Workflow follow-up
 
