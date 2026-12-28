@@ -1,3 +1,4 @@
+import {auditFrames} from './lib/audit-frames.mjs';
 import { nonBlank, registrationErrors } from './check-metadata.mjs';
 import { isMain, runCli } from './verify-all.mjs';
 
@@ -29,6 +30,9 @@ function checkLimits(build, input, submode, n, label, errors) {
   for (const maxSteps of [0,1,n-1,n]) {
     try {
       const tape = build(structuredClone(input), { submode, maxSteps });
+      if (tape.truncated && !/截断，尚未完成。$/.test(tape.frames.at(-1)?.explanation)) {
+        errors.push(label+' maxSteps='+maxSteps+' 截断解说误报完成');
+      }
       if (tape.frames.length !== maxSteps + 1 || tape.truncated !== (maxSteps < n) ||
           tape.frames.some((f,i) => f.stepIndex !== i)) {
         errors.push(label + ' maxSteps=' + maxSteps + ' 帧数、stepIndex 或截断状态错误');
@@ -126,7 +130,12 @@ export function check(data, { strict, topic } = {}) {
     }
   }
   if (strict && !presetsRun) errors.push((topic || '全部算法') + ' 缺少有效生成器或可运行预设');
-  return { summary: `检查 ${builders.length} 个生成器，运行 ${presetsRun} 组预设，独立排序 ${sorted} 组，步数边界 ${limits} 个生成器。`, errors };
+  let review='';
+  if (strict) {
+    try { review=auditFrames(data,topic,errors); }
+    catch(e) { errors.push('步骤核查 '+e.message); }
+  }
+  return { summary: `检查 ${builders.length} 个生成器，运行 ${presetsRun} 组预设，独立排序 ${sorted} 组，步数边界 ${limits} 个生成器。${review}`, errors };
 }
 
 if (isMain(import.meta.url)) void runCli(undefined, 'frames');

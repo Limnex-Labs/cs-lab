@@ -826,6 +826,60 @@ if __name__ == "__main__":
       bundleId: 'basic-ds-linear',
       memoryModel: '这里用固定大小的连续数组，front 是队头下标，rear 是下次写入下标。出队后 front 加 1，入队后 rear 加 1，元素不搬家。如果 rear 到达数组末尾，即使左边有空位也无法入队。这是该实现的假溢出，不是 FIFO 的限制。',
       lesson: {
+        "study": {
+          "analogy": "食堂取餐口的票号对应任务，叫号窗口对应队头",
+          "limit": "现实中可以让急单插队，严格的 FIFO 不允许",
+          "mistakes": [
+            "有空格就能写？线性三槽写满再取一次，尾标仍为 3，须判尾界或改用回绕",
+            "头尾相遇就清空？三槽连写三次也会相遇，应查计数或预留一槽"
+          ],
+          "question": "只剩一人离开后还留着尾指针吗？",
+          "reason": "不留，队尾已没有合法节点可指。",
+          "modes": {
+            "linear": {
+              "cost": "k 个槽只向前写，n 项排队时进出各改一个下标 O(1)，存储 O(k)，额外 O(1)，尾达 k 就拒绝",
+              "start": "三槽排 A、B、C",
+              "turn": "取 A 后尾标仍为 3",
+              "result": "D 被拒，剩 B、C",
+              "meaning": "入队",
+              "trigger": "enqueue(",
+              "anchors": {
+                "cpp.customCode": "        buf_[rear_] = value;",
+                "python.customCode": "        self.buf[self.rear] = val",
+                "cpp.builtinCode": "    q.push(\"任务A\");",
+                "python.builtinCode": "q.append(\"客户1\")"
+              }
+            },
+            "circular": {
+              "cost": "物理 k 槽以计数法可用 k 个，预留法只用 k−1 个。入队取模一次 O(1)，存储 O(k)，额外 O(1)。回退时 C++ 将零单独映到 k−1，避免先加 k 引起有符号溢出。Python 须保证 k 正，限长 deque 满时会挤掉旧值",
+              "start": "计数三槽排 A、B、C",
+              "turn": "取 A 后 D 写入槽 0",
+              "result": "从槽 1 依次取 B、C、D",
+              "meaning": "入队",
+              "trigger": "写入 buf[",
+              "anchors": {
+                "cpp.customCode": "        rear_ = (rear_ + 1) % cap_;",
+                "python.customCode": "        self.rear = (self.rear + 1) % self.cap",
+                "cpp.builtinCode": "        tail_ = (tail_ + 1) % cap_;",
+                "python.builtinCode": "ring.append(10)"
+              }
+            },
+            "linked": {
+              "cost": "n 个节点占 O(n)，另存首尾。非空时尾接一条链接 O(1)，额外 O(1)，不含分配等待",
+              "start": "A 后接 B",
+              "turn": "取 A 后头尾同指 B",
+              "result": "再接 C 得 B、C",
+              "meaning": "入队",
+              "trigger": "旧尾节点",
+              "anchors": {
+                "cpp.customCode": "            rear_->next = node;",
+                "python.customCode": "            self.rear.next = node",
+                "cpp.builtinCode": "    q.push(\"任务A\");",
+                "python.builtinCode": "q.append(\"客户1\")"
+              }
+            }
+          }
+        },
         concept: '队列是线性逻辑结构，约定从队尾入队、从队头出队，先入先出（FIFO）。查看队头不删除元素。FIFO 规定出队顺序，不规定元素必须连续存放。',
         implementations: [
           { name: '顺序数组（下标只向前）', cost: 'O(1) / O(1)', tradeoff: '固定容量，出队不搬移；rear 到数组末尾后无法复用左侧空槽。适合观察假溢出。' },
@@ -2491,6 +2545,7 @@ if __name__ == "__main__":
     }
 
     var runner = helpers.createRunner({
+      commands: host.querySelectorAll('#linkedStackPush,#linkedStackPop,#linkedStackPeek'),
       capture: function () { return { values: valuesFromTop(), log: log }; },
       restore: function (snapshot) { restoreValues(snapshot.values); log = snapshot.log; render(); }
     });
@@ -2528,8 +2583,10 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#linkedStackPeek').addEventListener('click', function () {
-      log = top ? '栈顶是 ' + top.value + '，查看不会删除节点。' : '空栈，没有栈顶。';
-      render();
+      runner.recordInstant(function () {
+        log = top ? '栈顶是 ' + top.value + '，查看不会删除节点。' : '空栈，没有栈顶。';
+        render();
+      });
     });
     host.querySelector('#linkedStackReset').addEventListener('click', reset);
     reset();
@@ -3225,6 +3282,7 @@ if __name__ == "__main__":
     }
 
     var runner = helpers.createRunner({
+      commands: host.querySelectorAll('#linkedQueueEnq,#linkedQueueDeq,#linkedQueuePeek'),
       capture: function () { return { values: items(), log: log }; },
       restore: function (s) { refill(s.values); log = s.log; render(); }
     });
@@ -3251,8 +3309,10 @@ if __name__ == "__main__":
       });
     });
     host.querySelector('#linkedQueuePeek').addEventListener('click', function () {
-      log = front ? '队头是 ' + front.value + '，查看不会删除节点。' : '队列为空，没有队头。';
-      render();
+      runner.recordInstant(function () {
+        log = front ? '队头是 ' + front.value + '，查看不会删除节点。' : '队列为空，没有队头。';
+        render();
+      });
     });
     host.querySelector('#linkedQueueReset').addEventListener('click', function () {
       runner.start();

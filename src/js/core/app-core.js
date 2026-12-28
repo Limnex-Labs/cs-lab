@@ -710,8 +710,61 @@
     return el;
   }
 
+  // 每次从同一带的相邻快照取值，不依赖播放方向或上一次访问的页面。
+  function explainTape(id, input, tape) {
+    if (!tape || !Array.isArray(tape.frames)) return tape;
+    var frames = tape.frames, counts = new Map();
+    frames.forEach(function (frame, i) {
+      var last = i === frames.length - 1;
+      var line = frame.activePseudoLines[0];
+      frame.occurrence = (counts.get(line) || 0) + 1;
+      counts.set(line, frame.occurrence);
+      var aux = frame.auxState || {};
+      var before = frames[i - 1]?.auxState || {};
+      var previous = new Map((before.variables || []).map(function (v) { return [v.name, v.value]; }));
+      var changes = [], fixed = [];
+      (aux.variables || []).forEach(function (v) {
+        var old = previous.get(v.name);
+        if (previous.has(v.name) && old !== v.value) changes.push(v.name + ' 从 ' + old + ' 变为 ' + v.value);
+        else if (v.highlight || !i || last) fixed.push(v.name + '=' + v.value);
+      });
+      if (aux.stack?.length) changes.unshift('栈顶为 ' + aux.stack.at(-1));
+      var action = frame.explanation;
+      if (id === 'dijkstra' && line === 5) {
+        var graph = frame.stageState;
+        var edge = graph.edges.find(function (e) { return e.state === 'rejected'; });
+        if (edge) {
+          var u = graph.nodes[Number(edge.u)].label, v = graph.nodes[Number(edge.v)].label;
+          action = '跳过 ' + u + '→' + v + '。' + v + ' 已定型，非负边无法再缩短它，无需松弛。距离保持 ' +
+            graph.nodes.map(function (node) { return node.label + '=' + previous.get('dist[' + node.label + ']'); }).join('、') + '。';
+        }
+      }
+      if (id === 'dp-basics' && aux.stack?.length) {
+        var top = aux.stack.at(-1);
+        var k = Number(top.slice(2, -1));
+        if (line === 2) action += k > 1 ? '要先求 ' + top[0] + '(' + (k - 1) + ') 和 ' + top[0] + '(' + (k - 2) + ') 才能相加。' : '已到基例，无需再拆分。';
+        if (line === 5) action += '缓存下标 ' + k + ' 已有值 ' + frame.stageState.table.cells[0][k].text + '，免去重复递归。';
+      }
+      var facts = changes.concat(fixed).join('，');
+      var rule = tape.pseudoCode[line - 1];
+      var next = last ? '停止条件 · ' + rule : '接下来 · ' + tape.pseudoCode[frames[i + 1].activePseudoLines[0] - 1];
+      if (last && tape.truncated) {
+        frame.explanation = '步数已达上限，演示截断，尚未完成。';
+        frame.detail = '仅保留当前状态，不能用作最终答案。';
+        return;
+      }
+      frame.explanation = action + (facts ? ' ' + facts + '。' : ' 依据 · ' + rule + '。');
+      frame.detail = (i ? '判断依据 · ' + rule : '初始输入 ' + JSON.stringify(input) + '。目标 · ' + tape.pseudoCode.at(-1)) + '。' + next + '。';
+    });
+    return tape;
+  }
+
   function registerAlgoVisualizer(topicId, factory) {
     if (!topicId || !factory || typeof factory.buildFrames !== 'function') return;
+    var build = factory.buildFrames;
+    factory.buildFrames = function (input, options) {
+      return explainTape(topicId, input, build.call(factory, input, options));
+    };
     algoVisualizers.set(topicId, factory);
     api.registerVisualizer(topicId, function (host, ctx) {
       return mountAlgoVisualizer(host, ctx, factory);
@@ -745,6 +798,7 @@
     var pseudo = ctx.primitives.createPseudoCodePanel(host.querySelector('[data-algo-code]'));
     var layout = host.querySelector('.algo-layout');
     function fail(message) {
+      if (host.dataset) { delete host.dataset.reason; delete host.dataset.line; }
       layout.hidden = true;
       player.loadTape(null);
       pseudo.setLines([]);
@@ -757,6 +811,10 @@
     var player = ctx.createTimelinePlayer({
       onError: function (error) { fail('无法播放演示：' + error.message); },
       onFrame: function (frame) {
+        if (host.dataset) {
+          host.dataset.reason = frame.detail || '';
+          host.dataset.line = frame.activePseudoLines.join(',');
+        }
         if (stage) stage.render(frame.stageState);
         else if (factory.renderStage) factory.renderStage(stageHost, frame.stageState, frame, ctx);
         aux.render(frame.auxState || {});

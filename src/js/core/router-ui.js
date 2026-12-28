@@ -12,7 +12,7 @@
     category: 'all', lang: 'both', code: 'primary'
   };
   var workspace;
-  var activeViz;
+  var activeViz, logObserver;
   var renderedDetail;
   var routeHash;
   var generation = 0;
@@ -75,6 +75,7 @@
   }
 
   function destroyVisualizer() {
+    if (logObserver) { logObserver.disconnect(); logObserver = null; }
     if (activeViz) {
       var handle = activeViz;
       activeViz = null;
@@ -448,7 +449,11 @@
       button.setAttribute('aria-pressed', String(pressed));
     });
     var message = workspace.querySelector('[data-algo-code] .viz-explanation,[data-tree-pseudo] .viz-explanation,#vizMountHost .viz-step-log:not(.hidden):not([role="alert"])');
-    if ($('currentStep')) $('currentStep').textContent = workspace.querySelector('.algo-layout[hidden]') ? '' : message?.textContent || '';
+    var current = $('currentStep');
+    var rejected = current?.textContent && message?.matches('.viz-step-log') &&
+      /输入无效|先输入|参数校验|请输入|必须在|双端队列为空|队列已满|空栈，无法|队列为空，不能|演示最多显示/.test(message.textContent);
+    if (current && !rejected) current.textContent = workspace.querySelector('.algo-layout[hidden]') ? '' : message?.textContent || '';
+    markSource();
     var stepping = snap.playMode === 'step';
     $('autoSpeedGroup').classList.toggle('hidden', stepping);
     $('stepCtrlGroup').classList.toggle('hidden', !stepping);
@@ -467,6 +472,49 @@
     $('timelinePlay').textContent = snap.running ? '暂停' : '播放';
     $('timelinePlay').disabled = stepping || (snap.canSeek ? snap.total <= 1 : !snap.canNext && !snap.running);
     $('timelineReset').disabled = !snap.total;
+  }
+
+  var activeStudy, loadedLesson;
+  function markSource() {
+    var grid = $('codeGridHost');
+    if (!grid) return;
+    var step = $('vizMountHost');
+    var message = $('currentStep')?.textContent || '';
+    var mode = state.submode || Object.keys(activeStudy?.modes || {})[0];
+    var route = activeStudy?.modes?.[mode];
+    workspace.querySelectorAll('[data-proof]').forEach(function (el) { el.classList.toggle('active-proof', el.dataset.proof === mode); });
+    var detail = $('stepDetail');
+    if (detail) {
+      detail.hidden = !message || !step?.dataset.reason;
+      detail.lastElementChild.textContent = detail.hidden ? '' : step.dataset.reason;
+    }
+    grid.querySelectorAll('[data-source]').forEach(function (box) {
+      var note = box.querySelector('.source-link');
+      var ref = route?.anchors[box.dataset.source];
+      var line = step?.dataset.line;
+      var hit = Boolean(message && ref && (line ? route.trigger === line : message.includes(route.trigger)));
+      box.querySelectorAll('.current-line').forEach(function (el) { el.classList.remove('current-line'); });
+      if (!ref) { note.textContent = ''; return; }
+      var i = Array.from(box.querySelectorAll('.source-line')).findIndex(function (el) { return el.textContent === ref; });
+      if (hit && i >= 0) box.querySelectorAll('.source-line')[i].classList.add('current-line');
+      var kind = box.dataset.source.endsWith('builtinCode') ? '公开用法，库内步骤不可见' : '原理实现';
+      note.textContent = (hit ? '当前对应' : '画面分步与示例粒度不同，供对照') + ' · ' + route.meaning +
+        '（' + kind + (i >= 0 ? '，第 ' + (i + 1) + ' 行' : '') + '）';
+    });
+  }
+
+  function studyCard(study) {
+    if (!study) return '';
+    return '<h3>从生活到模型</h3><p>' + esc(study.analogy) + '。</p><p>类比的边界 · ' + esc(study.limit) +
+      '。</p><h3>模式推演</h3>' + Object.entries(study.modes).map(function (pair) {
+        var mode = pair[0], m = pair[1];
+        return '<article class="proof" data-proof="' + esc(mode) + '"><h4>' + esc(mode === 'default' ? '本例' : mode) +
+          '</h4><p>' + esc(m.cost) + '</p><ol>' + [m.start,m.turn,m.result].map(function (s) {
+            return '<li>' + esc(s) + '</li>';
+          }).join('') + '</ol></article>';
+      }).join('') + '<h3>反例辨析</h3><ul>' + study.mistakes.map(function (s) {
+        return '<li>' + esc(s) + '</li>';
+      }).join('') + '</ul><details class="micro-tip"><summary>' + esc(study.question) + '</summary><p>' + esc(study.reason) + '</p></details>';
   }
 
   function codePane(lang, model) {
@@ -489,8 +537,11 @@
     var code = template && !primary ?
       (ecosystem ? '<p><strong>' + esc(ecosystem.library) + '</strong> <code>' + esc(ecosystem.apiHint) + '</code></p><p>' +
         esc(ecosystem.note) + '</p>' : '<p>此语言暂无生态库参考。</p>') :
-      '<div class="code-box"><div class="code-box-bar"><span>' + caption + '</span><button class="copy-btn" type="button" data-copy="' +
-      lang + '">复制代码</button></div><pre><code>' + CSLab.highlightCode(raw, lang) + '</code></pre></div>';
+      '<div class="code-box" data-source="' + lang + '.' + (template ? 'templateCode' : primary ? 'builtinCode' : 'customCode') +
+      '"><p class="source-link"></p><div class="code-box-bar"><span>' + caption + '</span><button class="copy-btn" type="button" data-copy="' +
+      lang + '">复制代码</button></div><pre><code>' + raw.split('\n').map(function (line) {
+        return '<span class="source-line">' + CSLab.highlightCode(line, lang) + '</span>';
+      }).join('\n') + '</code></pre></div>';
     return '<div class="lang-pane"><div class="lang-pane-head"><span class="lang-badge' + (python ? ' py' : '') + '">' +
       (python ? 'Python 3' : 'C++17') + '</span><span class="header-chip">' + esc(header) + '</span></div>' + notice + apiTable + code +
       ((template || primary) && model.tips?.length ? '<ul class="tips-list">' + model.tips.map(function (tip) {
@@ -511,6 +562,7 @@
       return state.lang === 'both' || state.lang === lang;
     }).map(function (lang) { return codePane(lang, topic[lang]); }).join('');
 
+    markSource();
     nameScrollers(grid);
     grid.querySelectorAll('[data-copy]').forEach(function (button) {
       var sequence = 0;
@@ -540,7 +592,7 @@
   function guidedLesson(lesson, error) {
     if (!lesson) return error ? '<p class="loading-placeholder" role="status">' + esc(error) + '</p>' : '';
     return '<section class="card guided-lesson"><h2 class="section-title">专题讲解</h2>' +
-      '<p>' + esc(lesson.concept) + '</p><div class="api-table-wrap"><table class="api-table">' +
+      '<p>' + esc(lesson.concept) + '</p>' + studyCard(lesson.study) + '<div class="api-table-wrap"><table class="api-table">' +
       '<caption>方案对照（含备选做法）</caption><thead><tr><th scope="col">实现或方法</th><th scope="col">主要代价</th>' +
       '<th scope="col">适用条件与取舍</th></tr></thead><tbody>' + lesson.implementations.map(function (row) {
         return '<tr><th scope="row">' + esc(row.name) + '</th><td>' + esc(row.cost) + '</td><td>' + esc(row.tradeoff) + '</td></tr>';
@@ -622,12 +674,14 @@
     var topic = loaded.topic;
     var modeDetail = topic?.submodeDetails?.[mode];
     if (modeDetail) topic = Object.assign({}, topic, modeDetail);
+    loadedLesson = loaded;
+    activeStudy = (topic?.lesson || loaded.guide)?.study;
     renderedDetail = topic;
     var pendingMode = topic?.pendingSubmodes?.includes(mode);
     var stage = !topic ? pendingMarkup(entry, Boolean(loaded.error)) : pendingMode ?
       pendingMarkup(entry, false, '当前子模式的实验将在对应阶段开放。页面下方保留已有代码与应用场景。') :
       '<section class="card experiment">' + playbackMarkup() +
-      '<div id="vizMountHost"></div><p id="currentStep" aria-live="polite"></p></section>';
+      '<div id="vizMountHost"></div><p id="currentStep" aria-live="polite"></p><details id="stepDetail" hidden><summary>本步依据与去向</summary><p></p></details></section>';
     workspace.innerHTML = '<header class="experiment-title"><h1><span>' + esc(entry.code) + '</span> ' +
       esc(entry.name) + '</h1><p>' + esc(entry.summary) + '</p></header><div id="topicTrail"></div>' + stage +
       (topic ? '<div id="readTabs" role="tablist" aria-label="阅读内容">' +
@@ -669,12 +723,24 @@
       host.innerHTML = '<div class="viz-stage">该专题暂无交互演示。</div>';
     }
     if (host && topic) arrangeExperiment(host);
+    // 部分只读操作和重置在 runner 通知后写日志。观察现有日志，避免另设时钟。
+    if (entry.kind === 'ds' && host && global.MutationObserver) {
+      logObserver = new MutationObserver(function () {
+        if (page === generation && host.isConnected) syncPlayback();
+      });
+      host.querySelectorAll('.viz-step-log').forEach(function (log) {
+        logObserver.observe(log, { childList: true, subtree: true, characterData: true });
+      });
+    }
     syncPlayback();
   }
 
   function syncSubmode(entry, submode) {
     if (!entry.submodes?.some(function (item) { return item.key === submode; }) || state.topicId !== entry.id) return;
     state.submode = submode;
+    renderedDetail = Object.assign({}, loadedLesson.topic, loadedLesson.topic.submodeDetails?.[submode]);
+    renderCode(renderedDetail);
+    syncPlayback();
     routeHash = topicHash(entry.id, submode);
     replaceHash(routeHash);
     renderSidebar();

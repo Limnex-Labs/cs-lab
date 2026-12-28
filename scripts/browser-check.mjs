@@ -1,4 +1,7 @@
 // 使用独立的本地 Chromium 配置执行浏览器验收。Node 22+，可用 CSLAB_BROWSER 指定可执行文件。
+import {reference} from './lib/reference.mjs';
+import {examples} from './lib/audit-lessons.mjs';
+import {decisions} from './lib/decisions.mjs';
 import routes from './lib/routes.json' with { type:'json' };
 import { verifyKeys } from './lib/coverage.mjs';
 import { spawn } from 'node:child_process';
@@ -537,10 +540,10 @@ async function timers() {
 }
 
 // 按冻结清单识别主图，避免把同页辅助数组和矩阵当成演示主体。
-async function inspectLayout(rows, theme, mutation) {
+async function inspectLayout(rows, theme, mutation, decisions) {
   CSLab.setTheme(theme);
   CSLab.setPlayMode('step');
-  const errors = [], results = [], presets = [], samples = [];
+  const errors = [], results = [], presets = [], samples = [], branches = [];
   const rect = el => el.getBoundingClientRect();
   const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
   const style = el => getComputedStyle(el);
@@ -666,6 +669,7 @@ async function inspectLayout(rows, theme, mutation) {
         box.scrollLeft=0;
       }
     }
+    check($('.proof.active-proof')?.dataset.proof===mode,key+' 课程模式未同步');
     if (actions) {
       const actual=[...host.querySelectorAll('button,select,input[type=checkbox]')].map(e=>e.id||e.textContent.trim());
       check(JSON.stringify(actual)===JSON.stringify(actions),label+' 操作差异 '+JSON.stringify(actual));
@@ -698,12 +702,35 @@ async function inspectLayout(rows, theme, mutation) {
         form.querySelectorAll('input,textarea,select').forEach((e,i)=>e.value=test.raw[i]);
         form.requestSubmit();
         check(JSON.stringify(parsed)===JSON.stringify(test.input) && CSLab.getRunnerState().total>1,name+' 表单解析不符');
+        const decision=decisions[key+'/'+String(i+1).padStart(2,'0')];
+        if(decision){
+          const [index,line,word,vars]=decision;
+          const at=()=> {
+            check(CSLab.seekTo(index),name+' 未到步骤 '+index);
+            const step=$('#currentStep').textContent;
+            const active=[...document.querySelectorAll('.viz-pseudo li')].flatMap((li,j)=>li.hasAttribute('aria-current')?[j+1]:[]);
+            check(step.includes(word)&&visible($('#currentStep'))&&step===$('[data-algo-code] .viz-explanation').textContent,name+' 解说 '+index+' '+step);
+            check(String(active)===String(line),name+' 活动行 '+active);
+            $('#stepDetail').open=true;
+            check(visible($('#stepDetail p'))&&$('#stepDetail p').textContent.includes('。'),name+' 缺少展开说明');
+            const values=[...document.querySelectorAll('.viz-aux-items li')].map(li=>li.textContent.replace(/ 当前$/,''));
+            for(const [k,v] of Object.entries(vars))check(values.includes(k+' = '+v),name+' 辅助变量 '+k+'='+v);
+            if(code==='T30'&&i===0){
+              check(step.includes('B→A')&&step.includes('A 已定型')&&step.includes('无需松弛')&&step.includes('A=0、B=1'),name+' 回边解说错误');
+              for(const v of [0,1])check($('[data-algo-stage]').textContent.includes('d='+v),name+' 距离 '+v);
+            }
+            return step;
+          };
+          const first=at();
+          if(index>0){CSLab.seekTo(index-1);check(first===at(),name+' 回退后解说漂移');}
+          branches.push(name);
+        }
         samples.push(name);
       } finally { factory.buildFrames=build; }
     }
   }
   check(!errors.length,errors.join('、'));
-  return JSON.stringify({viewport:[innerWidth,innerHeight],theme,results,presets,samples});
+  return JSON.stringify({viewport:[innerWidth,innerHeight],theme,results,presets,samples,branches});
 }
 
 async function reloadLab() {
@@ -863,6 +890,214 @@ async function responsiveChecks() {
   }
 }
 
+async function operations(rows,mutation) {
+  const results=[], failures=[];
+  for(const r of rows.filter(r=>r.actions)){
+    const key=r.code+'/'+r.mode;
+    try {
+    await go(r.id,r.mode==='default'?null:r.mode);
+    const host=$('#vizMountHost');
+    host.querySelectorAll('details').forEach(box=>box.open=true);
+    const buttons=()=>[...host.querySelectorAll('button,select,input[type=checkbox]')];
+    const log=()=>document.querySelector('[data-tree-pseudo] .viz-explanation')||
+      host.querySelector('.viz-step-log:not(.hidden):not([role="alert"])');
+    const read=()=>$('#currentStep').textContent;
+    const snap=()=>{
+      const stage=host.querySelector(r.target);
+      // SVG 复用节点，重放时 DOM 插入顺序不固定。按坐标核对节点，另比指针与性质表。
+      if(stage&&['T41','T42'].includes(r.code)){
+        const nodes=[...stage.querySelectorAll('title')].map(t=>t.parentNode.getAttribute('transform')+t.textContent).sort();
+        return [read(),nodes,[...host.querySelectorAll('tbody')].map(table=>table.textContent)];
+      }
+      return [read(),stage?.textContent];
+    };
+    let total=0;
+    const done=[];
+    if(r.code==='T38')$('#trWord').value='xyz';
+    if(r.code==='T06'){
+      const click=async id=>{ $('#dq'+id+'Btn').click();await tick(); };
+      for(let i=0;i<3;i++)await click('PushFront');
+      check(read().includes('% 8 = 7'),key+' 左端回绕');
+      for(let i=0;i<2;i++)await click('PushBack');
+      const full=snap();
+      await click('PushBack');
+      check(log().textContent.includes('已满')&&JSON.stringify(full)===JSON.stringify(snap()),key+' 满时拒绝');
+      for(const v of [10,10,10,20,30,40,10,10]){
+        await click('PopFront');
+        check(read().includes('= '+v+'，'),key+' 出队次序 '+v);
+      }
+      const empty=snap();
+      await click('PopBack');
+      check(log().textContent.includes('为空')&&JSON.stringify(empty)===JSON.stringify(snap()),key+' 空时拒绝');
+      await click('PushBack');
+      check(read().includes('进一格至 0'),key+' 右端入队回绕');
+      await click('PopBack');
+      check(read().includes('最后元素位 [7]'),key+' 右端出队回绕');
+      await click('Reset');
+    }
+    if(r.code==='T01'){
+      $('#arrDelBtn').click();await tick();await finish();
+      check(arrayValues().join()==='12,45,63'&&read().includes('27'),key+' 删除 27');
+      CSLab.stepPrev();await tick();
+      const actual=mutation==='history'?'已删除 27':read();
+      check(actual.includes('左移')&&actual.includes('63'),key+' 删除下标 1 回退日志 '+actual);
+      CSLab.stepNext();await tick();
+      const last=read();
+      $('#arrIdx').value='99';$('#arrDelBtn').click();await tick();
+      check(read()===last&&log().textContent.includes('必须'),key+' 拒绝后原解释丢失');
+      $('#arrResetBtn').click();await tick();$('#arrIdx').value='1';
+    }
+    async function exercise(button,name){
+      const tag=key+' '+name;
+      check(button&&!button.disabled,tag+' 控件未启用');
+      if(button.tagName==='SELECT')button.dispatchEvent(new Event('change',{bubbles:true}));
+      else button.click();
+      await tick();
+      const state=CSLab.getRunnerState();
+      const traces=[];
+      function record(i){
+        const message=log()?.textContent;
+        check(message&&message===read(),tag+' 第 '+i+' 步日志滞后 '+message+' / '+read());
+        const item=snap();
+        check(item[1]!==undefined,tag+' 主图缺失');
+        traces.push(item);
+        total++;
+      }
+      if(state.canSeek){
+        for(let i=0;i<state.total;i++){
+          check(CSLab.seekTo(i),tag+' 无法定位 '+i);record(i);
+        }
+        for(const i of [0,state.total-1]){
+          CSLab.seekTo(i);
+          check(JSON.stringify(snap())===JSON.stringify(traces[i]),tag+' 重放不一致 '+i+' '+JSON.stringify([traces[i],snap()]));
+        }
+      }else {
+        for(let i=0;i<200;i++){
+          record(i);
+          if(!CSLab.getRunnerState().canNext)break;
+          CSLab.stepNext();
+          for(let j=0;j<6;j++)await Promise.resolve();
+        }
+        await tick();
+        check(!CSLab.getRunnerState().canNext,tag+' 操作未排空');
+        if(CSLab.getRunnerState().canPrev){
+          const final=snap();
+          CSLab.stepPrev();await tick();record('回退');
+          CSLab.stepNext();await tick();
+          check(JSON.stringify(snap())===JSON.stringify(final),tag+' 回退前进后快照不一致');
+        }
+      }
+      let text=read();
+      if(name==='hpPopBtn'){
+        if(mutation==='heap')text=text.replace(/为 \d+/,'为 999');
+        check(text.includes('为 '+(r.mode==='min'?10:35)+'！'),tag+' 堆顶错误 '+text);
+      }
+      if(name==='区间查询'){
+        const fact=r.code==='T39'?['[2, 6]',13]:r.mode==='lazy'?['[1, 8]',40]:['[2, 5]',16];
+        if(mutation==='range')text=text.replace(fact[0],'[0, 0]');
+        check(text.includes(fact[0])&&text.endsWith('= '+fact[1]+'。'),tag+' 区间端点或和错误 '+text);
+      }
+      if(/^(LL|RR|LR|RL)/.test(name)){
+        let notes=traces.map(([s])=>s).join(' ');
+        const expected={LL:'右旋',RR:'左旋',LR:'左旋',RL:'右旋'}[name.slice(0,2)];
+        if(mutation==='rotation')notes=notes.replaceAll('右旋','左旋');
+        check(notes.includes(expected),tag+' 旋转方向 '+notes);
+      }
+      if(['qEnqBtn','cqEnqBtn','linkedQueueEnq','dqPushBackBtn'].includes(name)){
+        if(!$('#readTabs').hidden)$('#sourceTab').click();
+        for(const impl of ['secondary','primary']){
+          $('[data-code-impl="'+impl+'"]').click();
+          check(document.querySelectorAll('.current-line').length===2,tag+' 双语定位 '+impl+' '+read());
+        }
+      }
+      if(name==='bstInsBtn')check(text.includes('45'),tag+' 未插入 45');
+      if(name==='trSearchBtn')check(text.includes('xyz')&&text.includes('命中'),tag+' 未命中 xyz');
+    }
+    for(const name of r.actions){
+      const button=buttons().find(e=>(e.id||e.textContent.trim())===name);
+      if(r.code==='T05'&&name==='qGotoCqBtn'){
+        button.click();await tick();check(location.hash.includes('circular'),key+' 旧链接');
+      }else{
+        if(name==='推进一个元素')CSLab.seekTo(0);
+        if(name==='grAddEBtn')$('#grV').value=$('#grV').options[5].value;
+        await exercise(button,name);
+      }
+      done.push(name);
+    }
+    if(['T35','T36'].includes(r.code)){
+      const [sample,direction]=buttons().filter(b=>b.tagName==='SELECT');
+      for(const a of sample.options)for(const b of direction.options){
+        sample.value=a.value;sample.dispatchEvent(new Event('change',{bubbles:true}));
+        direction.value=b.value;direction.dispatchEvent(new Event('change',{bubbles:true}));
+        await exercise(buttons().find(e=>e.textContent==='装载序列'),a.textContent+b.textContent);
+      }
+    }
+    results.push({key,done,total});
+    } catch(error) { failures.push(key+' '+error.message); }
+  }
+  check(!failures.length,failures.join('\n'));
+  return JSON.stringify(results);
+}
+
+async function sourceChecks(cases){
+  const errors=[];
+  for(const [key,id,mode,pid,i,line] of cases){
+    await go(id,mode==='default'?null:mode);
+    const select=$('[data-algo-presets]');
+    select.value=pid;
+    select.dispatchEvent(new Event('change'));
+    const pick=(attr,v)=>$('[data-code-'+attr+'="'+v+'"]')?.click();
+    if(!$('#readTabs').hidden)$('#sourceTab').click();
+    pick('impl','primary');
+    pick('lang','both');
+    if(!CSLab.seekTo(i)||$('#vizMountHost').dataset.line!==String(line))errors.push(key+' 步骤定位失败');
+    const snap=$('#currentStep').textContent;
+    for(const lang of ['both','python','cpp']){
+      pick('lang',lang);
+      const active=[...document.querySelectorAll('.current-line')];
+      if(active.length!==(lang==='both'?2:1)||active.some(el=>!el.textContent.trim()))errors.push(key+' '+lang+' 锚点 '+active.length);
+      if(snap!==$('#currentStep').textContent)errors.push(key+' 切语言丢步');
+    }
+    pick('lang','both');
+    if($('[data-code-impl="secondary"]')){
+      pick('impl','secondary');
+      const count=document.querySelectorAll('.current-line').length;
+      if(count!==document.querySelectorAll('[data-source]').length)errors.push(key+' 切实现仍有错误定位');
+      pick('impl','primary');
+    }
+    CSLab.seekTo(0);
+    if($('.current-line'))errors.push(key+' 回到初态残留行');
+    if(key==='T43/memo'){
+      CSLab.seekTo(1);
+      const text=$('#currentStep').textContent;
+      if($('.current-line')||!['朴素','F(5)','F(4)','F(3)'].every(s=>text.includes(s)))errors.push(key+' 朴素阶段 '+text);
+    }
+  }
+  check(!errors.length,errors.join('、'));
+  return '双语与活动行 '+cases.length+' 个算法模式';
+}
+
+async function codeChecks(){
+  const cases=routes.filter(r=>r.presets).map(({code,id,mode,presets})=>{
+    const key=code+'/'+mode;
+    const line=Number(examples[key][3]);
+    for(const [pid,input] of presets){
+      const i=reference(code,mode,input).findIndex(step=>step.line===line);
+      if(i>=0)return [key,id,mode,pid,i,line];
+    }
+    throw Error(key+' 找不到代码动作');
+  });
+  await evaluate(sourceChecks,cases);
+}
+
+async function operationChecks(mutation){
+  const expected=routes.filter(r=>r.actions);
+  const report=JSON.parse(await evaluate(operations,mutation==='missing'?expected.slice(1):expected,mutation));
+  verifyKeys(expected.map(r=>r.code+'/'+r.mode),report.map(r=>r.key),'操作路由');
+  for(const row of report)verifyKeys(expected.find(r=>r.code+'/'+r.mode===row.key).actions,row.done,row.key+' 操作');
+  console.log('数据结构路由',report.length,'操作',report.reduce((s,r)=>s+r.done.length,0),'快照核查',report.reduce((s,r)=>s+r.total,0));
+}
+
 async function matrix(mutation) {
   const sizes=[[1440,900],[1280,800],[768,1024],[390,844]];
   const completed=[];
@@ -871,20 +1106,23 @@ async function matrix(mutation) {
   for (const [w,h] of sizes) for (const theme of ['light','dark']) {
     await viewport(w,h);
     await reloadLab();
-    const report=JSON.parse(await evaluate(inspectLayout,rows,theme,mutation));
+    const report=JSON.parse(await evaluate(inspectLayout,rows,theme,mutation,decisions));
     const key=r=>r.code+'/'+r.mode;
     verifyKeys(rows.map(key),report.results.map(r=>r[0]),'路由');
     verifyKeys(rows.flatMap(r=>r.presets?.map(([p])=>key(r)+'/'+p)||[]),report.presets,'预设');
     verifyKeys(rows.filter(r=>r.sample).flatMap(r=>[r.sample,...(r.supplements||[])].map((_,i)=>key(r)+'/custom-'+String(i+1).padStart(2,'0'))),report.samples,'自定义');
+    verifyKeys(Object.keys(decisions).map(k=>k.slice(0,-2)+'custom-'+k.slice(-2)),report.branches,'可见决策');
     completed.push(report.viewport.join('x')+'/'+report.theme);
   }
-  verifyKeys(sizes.flatMap(s=>['light','dark'].map(t=>s.join('x')+'/'+t)),completed,'视口主题');
+  verifyKeys([[1440,900],[1280,800],[768,1024],[390,844]].flatMap(s=>['light','dark'].map(t=>s.join('x')+'/'+t)),completed,'视口主题');
   console.log('Edge',completed,'各 90 路由、222 预设、59 自定义及 30 补样');
 }
 
 try {
   await connect();
-  if (process.argv[2]==='--responsive') await responsiveChecks();
+  if(process.argv[2]==='--source') {await evaluate(setup);await codeChecks();}
+  else if(process.argv[2]==='--operations') {await evaluate(setup);await operationChecks(process.argv[3]);}
+  else if (process.argv[2]==='--responsive') await responsiveChecks();
   else if (process.argv[2]==='--cover' || process.argv[2]==='--layout') await matrix(process.argv[3]);
   else {
   await evaluate(setup);
@@ -932,6 +1170,9 @@ try {
   await evaluate(setup);
   await evaluate(sweep);
   await evaluate(timers);
+  await reloadLab();
+  await operationChecks();
+  await codeChecks();
   await responsiveChecks();
   await matrix();
   }

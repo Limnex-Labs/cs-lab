@@ -2157,3 +2157,9 @@ body :is(button,input,textarea,select,.seg-btn,code,pre,.copy-btn,.btn,.select-s
 #vizMountHost .viz-toolbar-group { overflow-wrap: anywhere; }
 #vizMountHost .viz-step-log { flex-wrap: wrap; }
 #vizMountHost .viz-toolbar-group > * { max-width: 100%; }
+
+.source-link, #stepDetail p, .proof { overflow-wrap: anywhere; }
+.source-link { padding: 8px 12px; margin: 0; font-size: 14px; }
+.source-line.current-line { background: color-mix(in srgb, currentColor 18%, transparent); outline: 1px solid currentColor; }
+.proof { padding-inline-start: 12px; border-inline-start: 3px solid transparent; }
+.proof.active-proof { border-inline-start-color: var(--accent); }
