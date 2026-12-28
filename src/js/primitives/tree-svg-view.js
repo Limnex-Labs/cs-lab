@@ -19,6 +19,12 @@
     return {
       render: function (data) {
         var roots = Array.isArray(data) ? data : data ? [data.root || data] : [];
+        svg.querySelector('.tree-ready')?.remove();
+        if (!roots.length && options?.label === '调用树') {
+          var ready = make('text', { x: 48, y: 48, class: 'tree-ready' });
+          ready.textContent = '调用栈为空，等待首次调用';
+          svg.appendChild(ready);
+        }
         var layout = [];
         var nextLeaf = 0;
         var maxDepth = 0;

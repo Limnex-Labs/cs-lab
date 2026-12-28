@@ -9,7 +9,7 @@
 <body>
   <header class="topbar">
     <div class="topbar-left">
-      <button id="sidebarToggleBtn" class="icon-btn mobile-only" type="button" aria-label="切换导航菜单"
+      <button id="sidebarToggleBtn" class="icon-btn" type="button" aria-label="导航与搜索"
         aria-controls="sidebar" aria-expanded="false">
         <span class="hamburger-icon" aria-hidden="true">☰</span>
       </button>
@@ -21,7 +21,20 @@
         </span>
       </a>
     </div>
-    <nav id="domainTabs" class="domain-tabs" aria-label="知识领域导航"></nav>
+    <div id="desktopTools">
+      <div id="navTools">
+        <nav id="domainTabs" aria-label="知识领域导航"></nav>
+        <select id="bundlePicker" class="select-sm" aria-label="定位专题包"></select>
+        <div id="sidebarView" class="segmented" role="group" aria-label="导航视图">
+          <button class="seg-btn active" type="button" data-sidebar-view="catalog" aria-pressed="true">分类目录</button>
+          <button class="seg-btn" type="button" data-sidebar-view="roadmap" aria-pressed="false">学习路线</button>
+        </div>
+        <div class="sidebar-search">
+          <input id="topicSearch" type="search" aria-label="检索专题" placeholder="搜索专题、编号或别名" autocomplete="off" />
+          <button id="clearSearchBtn" class="clear-search-btn hidden" type="button" aria-label="清空搜索">×</button>
+        </div>
+      </div>
+    </div>
     <div class="topbar-right">
       <button id="themeToggleBtn" class="btn btn-ghost" type="button" aria-label="深色主题" aria-pressed="false">
         <span id="themeIcon" aria-hidden="true">☾</span>
@@ -34,15 +47,9 @@
     <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
     <aside id="sidebar" class="sidebar" aria-label="专题导航">
       <div class="sidebar-head">
+        <button class="btn mobile-only" id="closeNav">关闭导航</button>
         <a id="overviewNavBtn" class="nav-overview-btn" href="#overview">专题总览</a>
-        <div id="sidebarView" class="segmented" role="group" aria-label="导航视图">
-          <button class="seg-btn active" type="button" data-sidebar-view="catalog" aria-pressed="true">分类目录</button>
-          <button class="seg-btn" type="button" data-sidebar-view="roadmap" aria-pressed="false">学习路线</button>
-        </div>
-        <div class="sidebar-search">
-          <input id="topicSearch" type="search" aria-label="检索专题" placeholder="搜索专题、编号或别名" autocomplete="off" />
-          <button id="clearSearchBtn" class="clear-search-btn hidden" type="button" aria-label="清空搜索">×</button>
-        </div>
+        <div id="mobileTools"></div>
         <div class="sidebar-filters">
           <select id="sidebarDifficulty" class="select-sm" aria-label="筛选难度">
             <option value="all">全部难度</option>

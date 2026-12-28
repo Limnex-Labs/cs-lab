@@ -745,8 +745,12 @@
     var pseudo = ctx.primitives.createPseudoCodePanel(host.querySelector('[data-algo-code]'));
     var layout = host.querySelector('.algo-layout');
     function fail(message) {
-      player.loadTape(null);
       layout.hidden = true;
+      player.loadTape(null);
+      pseudo.setLines([]);
+      pseudo.highlight([], '');
+      var parameters = form.closest?.('details');
+      if (parameters) parameters.open = true;
       status.textContent = message;
     }
 
@@ -838,6 +842,7 @@
       for (var field of fields) {
         var control = fieldControls.get(field.key);
         if (!control || control.disabled) continue;
+        control.removeAttribute('aria-invalid');
         var raw = control.value;
         var parser = ctx.validator[fieldParsers[field.type]];
         var result = { ok: true, data: raw };
@@ -856,6 +861,7 @@
         }
         if (!result.ok) {
           fail(field.label + '：' + result.message);
+          control.setAttribute('aria-invalid', 'true');
           control.focus();
           return;
         }
@@ -884,6 +890,8 @@
         } else {
           control.placeholder = field.placeholder || '';
         }
+        status.id = 'inputStatus';
+        control.setAttribute('aria-describedby', status.id);
         if (field.hint) control.title = field.hint;
         if (field.type === 'graph') label.append('显式顶点 JSON 中整数端点为下标，字符串为名称（如 "1"）。');
         label.appendChild(control);

@@ -763,7 +763,7 @@ if __name__ == "__main__":
       model = tape.model;
       lab.play(tape.frames);
     });
-    build(initial, true);
+    build(initial, CSLab.getPlayMode() === 'auto');
     return { destroy: function () { treeView.destroy(); lab.destroy(); } };
   });
 })(window);

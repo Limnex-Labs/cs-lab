@@ -1,4 +1,6 @@
 // 使用独立的本地 Chromium 配置执行浏览器验收。Node 22+，可用 CSLAB_BROWSER 指定可执行文件。
+import routes from './lib/routes.json' with { type:'json' };
+import { verifyKeys } from './lib/coverage.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -33,6 +35,7 @@ async function evaluate(fn, ...args) {
   const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
   if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text);
   if (result.value !== undefined) console.log(result.value);
+  return result.value;
 }
 
 async function viewport(width, height) {
@@ -533,13 +536,363 @@ async function timers() {
   return '切页与单步/自动切换无残留计时器';
 }
 
+// 按冻结清单识别主图，避免把同页辅助数组和矩阵当成演示主体。
+async function inspectLayout(rows, theme, mutation) {
+  CSLab.setTheme(theme);
+  CSLab.setPlayMode('step');
+  const errors = [], results = [], presets = [], samples = [];
+  const rect = el => el.getBoundingClientRect();
+  const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+  const style = el => getComputedStyle(el);
+  const visible = el => el.getClientRects().length > 0 && style(el).visibility !== 'hidden';
+  const hit = (el,x,y) => el.contains(document.elementFromPoint(x,y));
+  function typography(el, prose=false) {
+    const s=style(el),size=parseFloat(s.fontSize);
+    check(size>=(prose?16:14) && parseFloat(s.lineHeight)>=size*(prose?1.6:1.4),el.outerHTML.slice(0,50)+' 字号或行高不足');
+    const rgb=value=>value.match(/[\d.]+/g).map(Number);
+    const lum=values=>values.slice(0,3).reduce((sum,c,i)=>{
+      const v=c/255;
+      return sum+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+    },0);
+    let background=[255,255,255];
+    const layers=[];
+    for(let p=el;p;p=p.parentElement) layers.unshift(rgb(style(p).backgroundColor));
+    for(const [r,g,b,a=1] of layers) background=background.map((c,i)=>a*[r,g,b][i]+(1-a)*c);
+    const levels=[lum(rgb(s.color)),lum(background)].sort((a,b)=>a-b);
+    check((levels[1]+.05)/(levels[0]+.05)>=4.5,el.outerHTML.slice(0,60)+' 对比度不足 '+s.color+' '+background);
+  }
+  for(const selector of ['#topicSearch','#progressWarning','#themeToggleBtn']) typography($(selector));
+  const overflow = label => {
+    const root = document.documentElement;
+    for (const el of [root,document.body,$('#workspace')]) {
+      check(!['hidden','clip'].includes(style(el).overflowX),label+' 隐藏横向溢出');
+    }
+    if (root.scrollWidth > root.clientWidth) {
+      const offenders = [...document.querySelectorAll('#workspace *')].filter(e=>rect(e).right>root.clientWidth);
+      throw Error(location.hash+' '+label+' 横溢出 '+root.scrollWidth+' '+offenders.slice(0,4).map(el=>el.outerHTML.slice(0,80)));
+    }
+  };
+  window.addEventListener('error', e=>errors.push(e.message));
+  window.addEventListener('unhandledrejection', e=>errors.push(String(e.reason)));
+  for (const hash of ['#overview','#roadmap']) {
+    location.hash=hash;
+    await tick();
+    await frame();
+    overflow(hash);
+  }
+  for (const row of rows) {
+    const {code,id,mode,target,actions,sample}=row;
+    const key=code+'/'+mode;
+    await go(id,mode==='default'?null:mode);
+    scrollTo(0,0);
+    const host=$('#vizMountHost');
+    const matches=host.querySelectorAll(target);
+    const label=[key,innerWidth,innerHeight,theme,target].join(' ');
+    const initial = () => {
+      const s=CSLab.getRunnerState();
+      check(s.playMode==='step' && !s.running && (s.total?s.cursor===0:actions && s.cursor===-1 && !s.canPrev && !s.canNext),
+        label+' 初态错误 '+JSON.stringify(s));
+      return s.cursor;
+    };
+    const cursor=initial();
+    check(matches.length===1,label+' cursor='+cursor+' 主目标匹配数='+matches.length);
+    const el=matches[0];
+    await document.fonts.ready;
+    await frame();
+    const before=rect(el);
+    await frame();
+    const r=rect(el);
+    check(['top','bottom','left','right'].every(k=>Math.abs(before[k]-r[k])<0.5),label+' 矩形不稳定');
+    let top=Math.max(rect($('.topbar')).bottom,r.top), bottom=Math.min(innerHeight,r.bottom);
+    let left=Math.max(0,r.left),right=Math.min(document.documentElement.clientWidth,r.right);
+    for (let p=el.parentElement;p;p=p.parentElement) {
+      const b=rect(p);
+      if (style(p).overflowY!=='visible') {
+        top=Math.max(top,b.top+p.clientTop);
+        bottom=Math.min(bottom,b.top+p.clientTop+p.clientHeight);
+      }
+      if (style(p).overflowX!=='visible') {
+        left=Math.max(left,b.left+p.clientLeft);
+        right=Math.min(right,b.left+p.clientLeft+p.clientWidth);
+      }
+    }
+    if (mutation===key) {
+      const aux=host.querySelector(code==='T32'?'.viz-matrix':'.viz-array[aria-label*="输出"]');
+      check(aux && visible(aux) && rect(aux).top>=r.bottom-1,label+' 缺少独立辅助图');
+      const cover=document.createElement('div');
+      cover.style.cssText='position:fixed;background:black;z-index:200;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px';
+      document.body.append(cover);
+    }
+    const content=$('#workspace').clientWidth-parseFloat(style($('#workspace')).paddingInlineStart)*2;
+    let height=0, run=0;
+    for(let y=Math.ceil(top);y<Math.floor(bottom);y++) {
+      const seen=[.25,.5,.75].some(t=>hit(el,left+(right-left)*t,y));
+      run=seen?run+1:0;
+      height=Math.max(height,run);
+    }
+    const data=[...el.querySelectorAll('text,li,td,strong,.mem-val,span,button,div')].some(e=>{
+      if (!e.textContent.trim() || e.children.length || !visible(e)) return false;
+      const b=rect(e),x=(b.left+b.right)/2,y=(b.top+b.bottom)/2;
+      return x>=left && x<=right && y>=top && y<=bottom && hit(el,x,y);
+    });
+    initial();
+    check(height>=160 && right-left>=content*(innerWidth>=1200?.6:.85) && data,
+      label+' cursor='+cursor+' 可见高度='+height+' 宽度='+(right-left)+'/'+content+' 数据命中='+data+' 遮挡或尺寸不足 '+JSON.stringify(r));
+    const controls=[...document.querySelectorAll('#playbackBar button,#playbackBar input,#vizMountHost .parameters summary')].filter(visible);
+    for (const control of controls) {
+      const b=rect(control);
+      check(b.top>=rect($('.topbar')).bottom && b.bottom<=innerHeight && hit(control,b.x+b.width/2,b.y+b.height/2),label+' 控件遮挡 '+control.outerHTML.slice(0,80));
+    }
+    results.push([key,cursor,...[r.x,r.y,r.width,r.height].map(Math.round),height,controls.length]);
+    overflow(key);
+    host.querySelectorAll('.parameters').forEach(e=>e.open=true);
+    $('#lessonPane').querySelectorAll('details').forEach(e=>e.open=true);
+    for (const tab of ['lesson','source']) {
+      if (!$('#readTabs').hidden) $('#'+tab+'Tab').click();
+      overflow(key+' '+tab);
+      if (tab==='lesson') {
+        typography($('.guided-lesson p'),true);
+        typography($('#stepNextBtn'));
+        typography($('#lessonTab'));
+      } else {
+        typography($('.code-box code'));
+        typography($('.copy-btn'));
+      }
+      for(const box of document.querySelectorAll('pre,.viz-array,.viz-matrix,.api-table-wrap')) {
+        if(!visible(box) || box.scrollWidth<=box.clientWidth) continue;
+        check(box.tabIndex===0 && box.getAttribute('aria-label'),key+' 未标注局部滚动区');
+        box.scrollLeft=box.scrollWidth;
+        check(box.scrollLeft+box.clientWidth>=box.scrollWidth-1,key+' 无法滚至末端');
+        box.scrollLeft=0;
+      }
+    }
+    if (actions) {
+      const actual=[...host.querySelectorAll('button,select,input[type=checkbox]')].map(e=>e.id||e.textContent.trim());
+      check(JSON.stringify(actual)===JSON.stringify(actions),label+' 操作差异 '+JSON.stringify(actual));
+      continue;
+    }
+    const select=$('[data-algo-presets]'),form=$('[data-algo-input]');
+    check(JSON.stringify([...select.options].map(o=>o.value))===JSON.stringify(row.presets.map(p=>p[0])),key+' 预设差异');
+    for (const [pid] of row.presets) {
+      select.value=pid;
+      select.dispatchEvent(new Event('change'));
+      const s=CSLab.getRunnerState();
+      check(s.total>1 && initial()===0,key+' '+pid+' 未就绪');
+      overflow(key+'/'+pid+'/首帧');
+      check(CSLab.seekTo(s.total-1),key+' 末帧定位失败');
+      overflow(key+'/'+pid+'/末帧');
+      presets.push(key+'/'+pid);
+    }
+    if (!sample) {
+      check(key==='T43/bottom-up'&&!form.elements.length,key+' 非预期不可编辑');
+      continue;
+    }
+    for (const [i,test] of [sample,...(row.supplements||[])].entries()) {
+      const factory=CSLab.getAlgoVisualizer(id), build=factory.buildFrames;
+      const name=key+'/custom-'+String(i+1).padStart(2,'0');
+      let parsed;
+      try {
+        select.value=test.base;
+        select.dispatchEvent(new Event('change'));
+        factory.buildFrames=(input,o)=>{ parsed=structuredClone(input); return build(input,o); };
+        form.querySelectorAll('input,textarea,select').forEach((e,i)=>e.value=test.raw[i]);
+        form.requestSubmit();
+        check(JSON.stringify(parsed)===JSON.stringify(test.input) && CSLab.getRunnerState().total>1,name+' 表单解析不符');
+        samples.push(name);
+      } finally { factory.buildFrames=build; }
+    }
+  }
+  check(!errors.length,errors.join('、'));
+  return JSON.stringify({viewport:[innerWidth,innerHeight],theme,results,presets,samples});
+}
+
+async function reloadLab() {
+  await send('Page.reload',{ignoreCache:true});
+  for (let i=0;i<100;i++) {
+    await wait(50);
+    const {result}=await send('Runtime.evaluate',{expression:'document.readyState==="complete" && !!window.CSLab && !window.go'});
+    if (result.value) return evaluate(setup);
+  }
+  throw Error('重新加载实验室超时');
+}
+
+async function navigationChecks() {
+  const search=$('#topicSearch'), picker=$('#bundlePicker');
+  const choose=(el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));};
+  const links=()=>[...document.querySelectorAll('#sidebarNav .nav-topic-code')].map(e=>e.textContent);
+  const index=CSLab.getTopicIndex();
+  const historySize=history.length;
+  for (const {value} of [...picker.options].slice(1)) {
+    choose(picker,value);
+    const group=$('#nav-'+value);
+    const actual=[...group.querySelectorAll('.nav-topic-code')].map(e=>e.textContent);
+    check(!group.hidden && actual.join()===index.filter(t=>t.bundleId===value).map(t=>t.code).join(),value+' 包定位');
+  }
+  const group=$('[data-group="basic-ds-linear"]');
+  group.click();
+  for (const term of ['T01','vector','无匹配xyz']) {
+    search.value=term;
+    search.dispatchEvent(new Event('input'));
+    check(term==='无匹配xyz' ? !links().length : links().includes('T01') && !$('#nav-basic-ds-linear').hidden,'检索 '+term);
+  }
+  $('#clearSearchBtn').click();
+  check($('#nav-basic-ds-linear').hidden && new Set(links()).size===55,'未恢复手动折叠');
+  choose($('#sidebarDifficulty'),'L1');
+  check(links().length===index.filter(t=>t.difficulty==='L1'||t.submodes?.some(m=>m.difficulty==='L1')).length,'难度过滤');
+  choose($('#sidebarProgress'),'mastered');
+  check(links().every(c=>CSLab.roadmap.getNodesByTopic(index.find(t=>t.code===c).id).some(n=>CSLab.progress.getStatus(n.nodeId)==='mastered')),'进度过滤');
+  $('#clearSearchBtn').click();
+  $('[data-sidebar-view="roadmap"]').click();
+  check(new Set(links()).size===56 && history.length===historySize,'路线或历史数');
+  for (const mode of ['01','complete','bounded','group','dependency']) {
+    await go('knapsack-dp',mode);
+    check($('#sidebarNav [aria-current] .nav-topic-code').textContent===(mode==='dependency'?'S48':'S45'),'背包路线');
+  }
+  $('[data-sidebar-view="catalog"]').click();
+  location.hash='#topic/circular-queue';
+  await tick();
+  await tick();
+  check(location.hash==='#topic/queue?mode=circular','旧链接');
+  location.hash='#topic/queue?mode=unknown';
+  await tick();
+  await tick();
+  check(location.hash==='#overview','非法模式');
+  history.back();
+  for(let i=0;i<100&&!$('#cqStage');i++) await tick();
+  check($('#cqStage'),'历史后退');
+  history.forward();
+  for(let i=0;i<100&&location.hash!=='#overview';i++) await tick();
+  check(location.hash==='#overview','历史前进');
+  return '14 包、55 专题、56 节点、背包、检索与历史通过';
+}
+
+async function responsiveChecks() {
+  await viewport(1280,800);
+  await reloadLab();
+  await evaluate(navigationChecks);
+  const key=async(key,code,modifiers=0)=>{
+    for(const type of ['keyDown','keyUp']) await send('Input.dispatchKeyEvent',{type,key,code:code===32?'Space':key,windowsVirtualKeyCode:code,modifiers,
+      text:type==='keyDown'?(code===13?'\r':code===32?' ':''):''});
+  };
+  await evaluate(()=>{window.oldX=$('#workspace').getBoundingClientRect().x;$('#sidebarToggleBtn').focus();});
+  await key('Enter',13);
+  await evaluate(()=>check($('#sidebar').hidden && $('#workspace').getBoundingClientRect().x<oldX,'收起导航'));
+  await key(' ',32);
+  await evaluate(()=>check(!$('#sidebar').hidden,'展开导航'));
+  for (const [w,next] of [[390,1100],[768,1100],[375,1100],[960,961]]) {
+    await viewport(w,844);
+    await evaluate(()=>{
+      $('#sidebarToggleBtn').click();
+      check($('#sidebar').contains(document.activeElement)&&$('#workspace').inert,'打开抽屉');
+      $('#closeNav').focus();
+      check(document.activeElement===$('#closeNav'),'关闭入口不可聚焦 '+document.activeElement.id);
+    });
+    await key('Tab',9,8);
+    await evaluate(()=>check($('#sidebar').contains(document.activeElement)&&document.activeElement!==$('#closeNav'),'反向循环'));
+    await key('Tab',9);
+    await evaluate(()=>check(document.activeElement===$('#closeNav'),'正向循环'));
+    await key('Escape',27);
+    await evaluate(()=>{
+      check(document.activeElement===$('#sidebarToggleBtn')&&!$('#workspace').inert,'取消焦点');
+      $('#sidebarToggleBtn').click();
+      $('#sidebarBackdrop').click();
+      check(document.activeElement===$('#sidebarToggleBtn'),'遮罩返回焦点');
+      $('#sidebarToggleBtn').click();
+      $('#sidebarNav a').click();
+      check(document.activeElement===$('#workspace'),'选中后聚焦工作区');
+      $('#sidebarToggleBtn').click();
+    });
+    await viewport(next,844);
+    await evaluate(()=>check(!$('#workspace').inert&&!$('#sidebar.open'),'桌面锁'));
+    await viewport(w,844);
+    await evaluate(()=>check(!$('#sidebar.open,#sidebarBackdrop.open') && $('#sidebarToggleBtn').getAttribute('aria-expanded')==='false','返回窄屏'));
+  }
+  for (const id of ['quick-sort','array']) {
+    await viewport(1440,900);
+    await evaluate(async id=>{
+      await go(id);
+      const field=id==='array'?$('#arrVal'):$('[data-algo-input] input');
+      if(id==='array') { $('#arrIdx').value=1; $('#arrDelBtn').click(); await tick(); }
+      CSLab.stepNext();
+      await tick();
+      CSLab.stepPrev();
+      field.value='932';
+      window.saved={host:$('#vizMountHost'),field,state:JSON.stringify(CSLab.getRunnerState()),values:arrayValues().join()};
+    },id);
+    for (const width of [1440,1199,768,390,1200]) {
+      await viewport(width,900);
+      await evaluate(()=>{
+        const a=$('#lessonPane'),b=$('#sourcePane');
+        if (matchMedia('(min-width: 1200px)').matches) {
+          const left=a.getBoundingClientRect(),right=b.getBoundingClientRect();
+          check(left.right<=right.left&&left.bottom>right.top&&!a.hidden&&!b.hidden,'并排');
+        } else {
+          $('#lessonTab').click();
+          $('#lessonTab').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}));
+          check(a.hidden&&!b.hidden&&document.activeElement===$('#sourceTab'),'页签');
+        }
+        $('[data-code-lang="python"]').click();
+        $('[data-code-lang="both"]').click();
+        $('#themeToggleBtn').click();
+        saved.field.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+        check(saved.host===$('#vizMountHost')&&saved.field.value==='932'&&saved.field.isConnected&&saved.values===arrayValues().join()&&saved.state===JSON.stringify(CSLab.getRunnerState()),'阅读改变实验');
+      });
+    }
+  }
+  for (const [w,h] of [[1440,900],[1280,800],[768,1024],[390,844]]) {
+    await viewport(w,h);
+    await evaluate(async()=>{
+      CSLab.setPlayMode('auto');
+      await go('dijkstra','heap');
+      check(CSLab.getRunnerState().running && !$('#autoSpeedGroup').classList.contains('hidden'),'自动模式');
+      $('#timelinePlay').click();
+      check(!CSLab.getRunnerState().running,'暂停');
+      CSLab.setPlayMode('step');
+      const box=$('.parameters');
+      box.open=true;
+      const f=$('[data-algo-input]'), input=f.querySelector('textarea');
+      input.value='x'.repeat(1024);
+      f.requestSubmit();
+      check(box.open&&$('[data-algo-status]').textContent&&!CSLab.getRunnerState().total&&!$('#currentStep').textContent,'错误残留');
+      input.value='A B 1;B A 1';
+      f.querySelector('input').value='A';
+      f.requestSubmit();
+      check(CSLab.getRunnerState().cursor===0,'输入恢复');
+      await go('quick-sort');
+    });
+  }
+}
+
+async function matrix(mutation) {
+  const sizes=[[1440,900],[1280,800],[768,1024],[390,844]];
+  const completed=[];
+  const rows=mutation?routes.filter(r=>r.code+'/'+r.mode===mutation):routes;
+  if (!rows.length) throw Error('未知主图 '+mutation);
+  for (const [w,h] of sizes) for (const theme of ['light','dark']) {
+    await viewport(w,h);
+    await reloadLab();
+    const report=JSON.parse(await evaluate(inspectLayout,rows,theme,mutation));
+    const key=r=>r.code+'/'+r.mode;
+    verifyKeys(rows.map(key),report.results.map(r=>r[0]),'路由');
+    verifyKeys(rows.flatMap(r=>r.presets?.map(([p])=>key(r)+'/'+p)||[]),report.presets,'预设');
+    verifyKeys(rows.filter(r=>r.sample).flatMap(r=>[r.sample,...(r.supplements||[])].map((_,i)=>key(r)+'/custom-'+String(i+1).padStart(2,'0'))),report.samples,'自定义');
+    completed.push(report.viewport.join('x')+'/'+report.theme);
+  }
+  verifyKeys(sizes.flatMap(s=>['light','dark'].map(t=>s.join('x')+'/'+t)),completed,'视口主题');
+  console.log('Edge',completed,'各 90 路由、222 预设、59 自定义及 30 补样');
+}
+
 try {
   await connect();
+  if (process.argv[2]==='--responsive') await responsiveChecks();
+  else if (process.argv[2]==='--cover' || process.argv[2]==='--layout') await matrix(process.argv[3]);
+  else {
   await evaluate(setup);
   await evaluate(scriptAttributes);
   await evaluate(resetDuringRestore);
   await evaluate(sameTurn);
   await evaluate(restoreErrors);
+  await viewport(1280,800);
   await evaluate(exactInputs);
   await send('Input.insertText', { text: 'e' });
   await evaluate(emptyInput);
@@ -579,6 +932,9 @@ try {
   await evaluate(setup);
   await evaluate(sweep);
   await evaluate(timers);
+  await responsiveChecks();
+  await matrix();
+  }
 } finally {
   if (socket?.readyState === WebSocket.OPEN) await send('Browser.close');
   else browser.kill();
