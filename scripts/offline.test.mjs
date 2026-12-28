@@ -124,16 +124,33 @@ test('严格子集、组合与渐进模式的真实退出码', t => {
   run("d.missingBundles.push('basic-ds-linear')",['scripts/check-frames.mjs','--stage=progressive','--topic=array'],0,/progressive/);
 });
 
+function entryVariant(attrs) {
+  if (!attrs) return '';
+  return "d.entryHtml=d.entryHtml.replace('<script src='," + JSON.stringify('<script ' + attrs + ' src=') + ")";
+}
+
 test('入口依赖按同步经典脚本执行，单独更改 app-core 属性须返回非零', t => {
   const run = fixture(t);
   const cli = ['scripts/check-metadata.mjs','--strict'];
-  const variant = attrs => "d.entryHtml=d.entryHtml.replace('<script src='," + JSON.stringify('<script ' + attrs + ' src=') + ")";
   for (const attrs of ['defer','ASYNC="false"',"type='module'",'nomodule','type=text/plain','language=vbscript']) {
-    const log = run(variant(attrs),cli,1,/依赖执行顺序.*app-core\.js/);
-    assert.match(log, new RegExp(attrs === 'language=vbscript' ? 'vbscript' : attrs.split('=')[0], 'i'));
+    const log = run(entryVariant(attrs),cli,1,/依赖执行顺序.*app-core\.js/);
+    assert.match(log, new RegExp(attrs.split('=')[0], 'i'));
+    if (attrs === 'language=vbscript') assert.match(log,/vbscript/);
   }
-  run(variant('data-note="> defer async" type="text/javascript"'),cli,0,/专题/);
+  for (const attrs of ['', 'type=""', 'type=" text/javascript "', 'language="javascript"',
+    'type="" language="vbscript"', 'data-note="> defer async" type="text/javascript"']) {
+    run(entryVariant(attrs),cli,0,/专题/);
+  }
 });
+
+for (const attrs of ['type=" "', 'language=" javascript "']) {
+  test('只改 app-core 的 ' + attrs + ' 必须阻止通过依赖检查', t => {
+    const run = fixture(t);
+    const log = run(entryVariant(attrs),['scripts/check-metadata.mjs','--strict'],1,/依赖执行顺序.*app-core\.js/);
+    assert.ok(log.includes(attrs),log);
+    t.diagnostic(log.split(/\r?\n/).find(line => line.includes(attrs)));
+  });
+}
 
 test('交互测试与沙箱共用真实路径检查，根外拒绝读取并定位相对路径', t => {
   const run = fixture(t);

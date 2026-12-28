@@ -291,10 +291,14 @@ function checkEntry({ entryHtml, entryScripts, resourceExists }, errors) {
       if (!attrs.has(key)) attrs.set(key, double ?? single ?? bare ?? '');
     }
     const src = attrs.get('src')?.replace(/^\.\//, '');
-    const language = attrs.get('language')?.trim().toLowerCase();
-    const type = attrs.get('type')?.trim().toLowerCase() ?? (language && 'text/' + language);
     const flags = ['async','defer','nomodule'].filter(key => attrs.has(key));
-    if (type && !/^(text|application)\/(java|ecma)script$/.test(type)) flags.push('type=' + type);
+    // 空字符串默认按经典脚本执行。非空 type 只去除 ASCII 空白，language 原样拼入 MIME。
+    const key = attrs.has('type') ? 'type' : 'language';
+    const raw = attrs.get(key);
+    if (raw) {
+      const mime = key === 'type' ? raw.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '') : 'text/' + raw;
+      if (!/^(text|application)\/(java|ecma)script$/i.test(mime)) flags.push(key + '=' + JSON.stringify(raw));
+    }
     if (flags.length) errors.push('入口脚本依赖执行顺序要求同步经典脚本 ' + src + '，发现 ' + flags.join(', '));
     return src;
   });

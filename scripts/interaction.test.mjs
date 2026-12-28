@@ -46,6 +46,7 @@ function mount(id, mode) {
   function el(selector) {
     return controls[selector] ??= {
       addEventListener(type, fn) { this['on' + type] = fn; },
+      click() { if (!this.disabled) this.onclick(); },
       querySelector: el, appendChild() {}, querySelectorAll: () => [], replaceChildren() {}, style: {}, validity: {}, value: '',
       get valueAsNumber() { return Number(this.value); },
     };
@@ -568,6 +569,48 @@ test('末端释放等待后拒绝同栈回退与监听器重入，只提交一�
         assert.deepEqual(m.snapshot().matchedWords,['xyz']);
       }
     }
+  }
+});
+
+test('恢复重绘同步重置后按钮与锁立即一致，旧操作不再写回', async () => {
+  for (const [id, command, input, value, , buttons] of cases) {
+    const m = mount(id);
+    const prefix = command.slice(0,-3);
+    const model = () => m.snapshot().root ?? m.snapshot().arr;
+    const initial = model();
+    const start = () => {
+      m.el('#' + input).value = value;
+      m.click(command);
+    };
+    start();
+    await flush();
+    assert.ok(m.state().canPrev);
+    const stage = m.el('#' + prefix + 'Stage');
+    let resets = 0;
+    Object.defineProperty(stage, 'innerHTML', { configurable:true, set() {
+      delete stage.innerHTML;
+      resets++;
+      m.app.reset();
+      if (command === 'bstDel') throw Error('重置后的旧渲染失败');
+    } });
+    assert.equal(m.app.stepPrev(),false);
+    assert.equal(resets,1);
+    assert.deepEqual(model(),initial);
+    assert.deepEqual([m.state().total,m.state().cursor,m.state().canNext],[0,-1,false]);
+    for (const button of buttons) assert.equal(m.el('#' + button + 'Btn').disabled,false,button);
+    assert.match(m.snapshot().logState.text,/重置/);
+    const before = [m.snapshot(),m.state()];
+    await m.drain();
+    assert.deepEqual([m.snapshot(),m.state()],before);
+    start();
+    assert.ok(m.state().total > 0);
+    await flush();
+    assert.ok(m.state().canNext);
+    m.view.destroy();
+    const detached = m.snapshot();
+    await m.drain();
+    assert.deepEqual(m.snapshot(),detached);
+    assert.equal(m.state().total,0);
   }
 });
 

@@ -183,6 +183,8 @@
     }
 
     function changed() {
+      // 重绘中可能同步重置，等恢复锁释放后再发布新状态。
+      if (restoring) return;
       if (hooks?.commands) {
         hooks.commands.forEach(function (button) { button.disabled = locked(); });
       }
@@ -263,15 +265,18 @@
       try {
         restoreFrame(history[index]);
       } catch (error) {
-        restoring = false;
-        rollback(t, error);
-        return false;
+        if (runner.isAlive(t)) {
+          restoring = false;
+          rollback(t, error);
+          return false;
+        }
       }
       restoring = false;
-      if (!runner.isAlive(t)) return false;
-      cursor = index;
-      changed();
-      return true;
+      // 旧帧不能写回游标，但重置后的按钮仍需同步。离页后不再操作旧宿主。
+      var current = runner.isAlive(t);
+      if (current) cursor = index;
+      if (!destroyed) changed();
+      return current;
     }
 
     function scheduleAutoResume(t) {

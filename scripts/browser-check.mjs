@@ -94,6 +94,77 @@ function setup() {
   CSLab.setPlayMode('step');
 }
 
+async function scriptAttributes() {
+  const results = [];
+  for (const [attrs, expected] of [
+    ['',true], ['type=""',true], ['type=" text/javascript "',true], ['type=" "',false],
+    ['language=" javascript "',false], ['language="javascript"',true], ['type="" language="vbscript"',true],
+  ]) {
+    const frame = document.createElement('iframe');
+    const loaded = new Promise(resolve => { frame.onload = resolve; });
+    frame.srcdoc = '<script ' + attrs + ' src="src/js/core/app-core.js"></script>' +
+      '<script src="src/js/core/loader.js"></script>';
+    document.body.append(frame);
+    await loaded;
+    const app = frame.contentWindow.CSLab;
+    const actual = [!!app, !!app?.loader];
+    frame.remove();
+    check(actual.every(value => value === expected), attrs + ' ' + actual);
+    results.push({attrs, actual});
+  }
+  return JSON.stringify(results);
+}
+
+async function resetDuringRestore() {
+  customElements.define('reset-on-disconnect', class extends HTMLElement {
+    disconnectedCallback() {
+      this.calls = (this.calls || 0) + 1;
+      CSLab.reset();
+    }
+  });
+  const results = [];
+  for (const [id, prefix, field, value, cmd] of [
+    ['array','arr','arrIdx','1','arrDel'], ['trie','tr','trWord','xyz','trIns'], ['bst','bst','bstVal','45','bstIns'],
+  ]) {
+    await go(id);
+    const stage = $('#' + prefix + 'Stage');
+    const original = stage.innerHTML;
+    const button = $('#' + cmd + 'Btn');
+    const commands = [...document.querySelectorAll('#vizMountHost button[id^="' + prefix + '"]')]
+      .filter(b => b.id !== prefix + 'ResetBtn');
+    const start = () => {
+      $('#' + field).value = value;
+      button.click();
+    };
+    start();
+    await tick();
+    check(button.disabled && CSLab.getRunnerState().canPrev, id + ' 未到等待点');
+    const probe = document.createElement('reset-on-disconnect');
+    stage.append(probe);
+    const restored = CSLab.stepPrev();
+    const {total, cursor, canNext} = CSLab.getRunnerState();
+    const disabled = commands.filter(b => b.disabled).map(b => b.id);
+    const initial = stage.innerHTML === original;
+    const host = $('#vizMountHost');
+    const snapshot = host.innerHTML;
+    await tick();
+    const unchanged = snapshot === host.innerHTML && !CSLab.getRunnerState().total;
+    start();
+    const frames = CSLab.getRunnerState().total;
+    await tick();
+    const waiting = CSLab.getRunnerState().canNext;
+    CSLab.navigateToOverview();
+    while ($('#vizMountHost')) await tick();
+    const detached = host.innerHTML;
+    await tick();
+    const drained = !CSLab.getRunnerState().total && detached === host.innerHTML;
+    results.push({id, resets:probe.calls, restored, total, cursor, canNext, disabled, initial, unchanged, frames, waiting, drained});
+  }
+  check(results.every(r => r.resets === 1 && !r.restored && r.total === 0 && r.cursor === -1 && !r.canNext &&
+    !r.disabled.length && r.initial && r.unchanged && r.frames > 0 && r.waiting && r.drained), JSON.stringify(results));
+  return JSON.stringify(results);
+}
+
 async function sameTurn() {
   const results = [];
   for (const [id, steps] of [['array',1],['array',2],['trie',0]]) {
@@ -465,6 +536,8 @@ async function timers() {
 try {
   await connect();
   await evaluate(setup);
+  await evaluate(scriptAttributes);
+  await evaluate(resetDuringRestore);
   await evaluate(sameTurn);
   await evaluate(restoreErrors);
   await evaluate(exactInputs);
