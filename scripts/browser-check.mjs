@@ -110,6 +110,78 @@ function setup() {
   window.check = (ok, message) => { if (!ok) throw Error(location.hash + ' ' + message); };
   window.$ = selector => document.querySelector(selector);
   window.tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  // 以实际边界和语言标签验收，避免仅有 split 类却被高优先级样式压成单列。
+  window.checkReading = (key, tab, stack=false) => {
+    const wide=innerWidth>=1200, tabs=$('#readTabs'), lesson=$('#lessonPane'), source=$('#sourcePane');
+    const rect=el=>el.getBoundingClientRect();
+    const visible=el=>el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&rect(el).height>0;
+    const label=key+' '+innerWidth+'×'+innerHeight+' '+($('#sidebar').hidden?'侧栏收起':'侧栏展开');
+    const full=(a,b)=>Math.abs(a.left-b.left)<=1&&Math.abs(a.right-b.right)<=1;
+    const area=rect($('.reading')), l=rect(lesson), s=rect(source);
+    const experiment=rect($('.experiment'));
+    check(full(area,experiment)&&experiment.bottom<=area.top+1,label+' 阅读区未在演示下方整宽展示');
+    check(tabs.hidden===wide&&visible(tabs)===!wide,label+' 阅读页签断点错误');
+    if(wide){
+      check(visible(lesson)&&visible(source)&&full(l,area)&&full(s,area)&&l.bottom<=s.top+1,
+        label+' 讲解与代码未按整宽上下排列 '+JSON.stringify([l,s,area]));
+    }else{
+      for(const name of ['lesson','source']){
+        const pane=$('#'+name+'Pane'),button=$('#'+name+'Tab'),selected=name===tab;
+        check(visible(pane)===selected&&pane.hidden!==selected&&button.getAttribute('aria-selected')===String(selected)&&
+          button.tabIndex===(selected?0:-1)&&(!selected||full(rect(pane),area)),label+' 页签未互斥 '+name);
+      }
+    }
+    if(tab!=='source')return;
+    const grid=$('#codeGridHost'), box=rect(grid), style=getComputedStyle(source);
+    const content=source.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+    check(Math.abs(box.width-content)<=1,label+' 代码网格未占满内容区');
+    const pseudo=source.querySelector('.viz-pseudo');
+    if(pseudo)check(visible(pseudo)&&rect(pseudo).bottom<=box.top+1&&rect(pseudo).right<=s.right+1,label+' 伪代码遮挡或越界');
+    const panes=lang=>{
+      const both=lang==='both',names=both?['C++17','Python 3']:[lang==='cpp'?'C++17':'Python 3'];
+      const items=[...grid.querySelectorAll(':scope > .lang-pane')];
+      check(grid.matches('.code-grid')&&grid.classList.contains('split')===both&&
+        $('[data-code-lang][aria-pressed=true]')?.dataset.codeLang===lang&&items.length===names.length&&
+        items.every((el,i)=>visible(el)&&el.querySelector('.lang-badge')?.textContent===names[i]),label+' 语言面板错误 '+lang);
+      for(const pre of grid.querySelectorAll('pre')){
+        check(getComputedStyle(pre).overflowX==='auto'&&pre.tabIndex===0&&pre.getAttribute('aria-label'),label+' 代码局部滚动失效 '+lang);
+      }
+      check(document.documentElement.scrollWidth<=document.documentElement.clientWidth,label+' 切换语言后横溢出 '+lang);
+      return items.map(rect);
+    };
+    const host=$('#vizMountHost'),state=JSON.stringify(CSLab.getRunnerState());
+    const before=grid.getAttribute('style');
+    let cpp,py;
+    try{
+      if(stack)grid.style.setProperty('grid-template-columns','minmax(0, 1fr)','important');
+      [cpp,py]=panes('both');
+      if(wide){
+        check(Math.abs(cpp.top-py.top)<=2&&cpp.right<=py.left+1&&Math.abs(cpp.width-py.width)<=2&&
+          Math.abs(cpp.left-box.left)<=1&&Math.abs(py.right-box.right)<=1,
+          label+' 双语未左右并排或不等宽 C++17='+JSON.stringify(cpp)+' Python 3='+JSON.stringify(py));
+      }else{
+        check(full(cpp,box)&&full(py,box)&&cpp.bottom<=py.top+1,label+' 窄屏双语未回退单列');
+      }
+    }finally{
+      if(stack){
+        if(before===null)grid.removeAttribute('style');
+        else grid.setAttribute('style',before);
+      }
+    }
+    const single=[];
+    for(const lang of ['cpp','python']){
+      $('[data-code-lang="'+lang+'"]').click();
+      const [pane]=panes(lang);
+      check(full(pane,box),label+' 单语言未整宽 '+lang);
+      single.push(pane.width);
+    }
+    $('[data-code-lang="both"]').click();
+    const restored=panes('both');
+    check(full(restored[0],cpp)&&full(restored[1],py)&&$('#vizMountHost')===host&&
+      JSON.stringify(CSLab.getRunnerState())===state,label+' 切回双语后布局或实验状态改变');
+    return {key,source:s.width,verticalGap:wide?s.top-l.bottom:null,grid:box.width,
+      cpp:cpp.width,python:py.width,topDelta:Math.abs(cpp.top-py.top),gap:wide?py.left-cpp.right:py.top-cpp.bottom,single};
+  };
   window.go = async (id, mode) => {
     const previous = $('#vizMountHost');
     const hash = location.hash;
@@ -576,7 +648,7 @@ async function timers() {
 async function inspectLayout(rows, theme, mutation, decisions, fault, collapsed) {
   CSLab.setTheme(theme);
   CSLab.setPlayMode('step');
-  const errors = [], results = [], presets = [], samples = [], branches = [], comparisons=[];
+  const errors = [], results = [], presets = [], samples = [], branches = [], comparisons=[], reading=[];
   const rect = el => el.getBoundingClientRect();
   const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
   const style = el => getComputedStyle(el);
@@ -811,8 +883,12 @@ async function inspectLayout(rows, theme, mutation, decisions, fault, collapsed)
     overflow(key);
     host.querySelectorAll('.parameters').forEach(e=>e.open=true);
     $('#lessonPane').querySelectorAll('details').forEach(e=>e.open=true);
+    let lessonWidth;
     for (const tab of ['lesson','source']) {
       if (!$('#readTabs').hidden) $('#'+tab+'Tab').click();
+      if(tab==='lesson')lessonWidth=rect($('#lessonPane')).width;
+      const geometry=checkReading(key+' '+theme,tab,fault==='--bilingual-stack');
+      if(geometry)reading.push({...geometry,lesson:lessonWidth});
       overflow(key+' '+tab);
       if (tab==='lesson') {
         const detail=$('#stepDetail');
@@ -904,7 +980,7 @@ async function inspectLayout(rows, theme, mutation, decisions, fault, collapsed)
     }
   }
   check(!errors.length,errors.join('、'));
-  return JSON.stringify({viewport:[innerWidth,innerHeight],theme,collapsed,centers,results,presets,samples,branches,comparisons});
+  return JSON.stringify({viewport:[innerWidth,innerHeight],theme,collapsed,centers,results,presets,samples,branches,comparisons,reading});
 }
 
 async function reloadLab() {
@@ -1020,20 +1096,18 @@ async function responsiveChecks() {
       field.value='932';
       window.saved={host:$('#vizMountHost'),field,state:JSON.stringify(CSLab.getRunnerState()),values:arrayValues().join()};
     },id);
-    for (const width of [1440,1199,768,390,1200]) {
+    for (const width of [1440,1199,768,390,1200,1199,1440]) {
       await viewport(width,900);
       await evaluate(()=>{
-        const a=$('#lessonPane'),b=$('#sourcePane');
-        if (matchMedia('(min-width: 1200px)').matches) {
-          const left=a.getBoundingClientRect(),right=b.getBoundingClientRect();
-          check(left.right<=right.left&&left.bottom>right.top&&!a.hidden&&!b.hidden,'并排');
-        } else {
+        if (innerWidth<1200) {
+          if(saved.tab)checkReading('返回窄屏',saved.tab);
           $('#lessonTab').click();
+          checkReading('继续阅读','lesson');
           $('#lessonTab').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}));
-          check(a.hidden&&!b.hidden&&document.activeElement===$('#sourceTab'),'页签');
+          check(document.activeElement===$('#sourceTab'),'页签焦点');
+          saved.tab='source';
         }
-        $('[data-code-lang="python"]').click();
-        $('[data-code-lang="both"]').click();
+        checkReading('继续阅读','source');
         $('#themeToggleBtn').click();
         saved.field.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
         check(saved.host===$('#vizMountHost')&&saved.field.value==='932'&&saved.field.isConnected&&saved.values===arrayValues().join()&&saved.state===JSON.stringify(CSLab.getRunnerState()),'阅读改变实验');
@@ -1438,10 +1512,13 @@ async function operationChecks(mutation){
 async function matrix(mutation, fault='') {
   const failures=[];
   const sizes=[[1440,900],[1280,800],[768,1024],[390,844]];
-  if(!mutation||fault==='--layout')sizes.unshift([1920,1080]);
+  const stack=fault==='--bilingual-stack';
+  const full=!mutation||fault==='--layout'||stack;
+  if(full)sizes.unshift([1920,1080],[1200,900],[1199,900]);
   const completed=[],planned=[];
   for(const [w,h] of sizes)for(const theme of ['light','dark']){
-    for(const collapsed of w>960&&(!mutation||fault==='--layout')?[false,true]:[false]){
+    if(stack&&w<1200)continue;
+    for(const collapsed of w>960&&full?[false,true]:[false]){
       planned.push({w,h,theme,collapsed});
     }
   }
@@ -1464,6 +1541,7 @@ async function matrix(mutation, fault='') {
       if(sample?.[0]!==mutation||sample[2]!==0)throw Error(mutation+' '+w+' '+h+' '+theme+' 透明层差分异常');
     }
     verifyKeys(rows.map(key),report.results.map(r=>r[0]),'路由');
+    verifyKeys(rows.map(r=>key(r)+' '+theme),report.reading.map(r=>r.key),'阅读与语言布局');
     verifyKeys(rows.flatMap(r=>r.presets?.map(([p])=>key(r)+'/'+p)||[]),report.presets,'预设');
     verifyKeys(rows.filter(r=>r.sample).flatMap(r=>[r.sample,...(r.supplements||[])].map((_,i)=>key(r)+'/custom-'+String(i+1).padStart(2,'0'))),report.samples,'自定义');
     verifyKeys(Object.keys(decisions).filter(k=>!mutation||k.startsWith(mutation+'/')).map(k=>k.slice(0,-2)+'custom-'+k.slice(-2)),report.branches,'可见决策');
@@ -1483,6 +1561,7 @@ try {
   else if(process.argv[2]==='--reject') {await evaluate(setup);await rejectionChecks(process.argv[3]);}
   else if(process.argv[2]==='--operations') {await evaluate(setup);await operationChecks(process.argv[3]);}
   else if (process.argv[2]==='--responsive') await responsiveChecks();
+  else if (process.argv[2]==='--bilingual-stack') await matrix(process.argv[3]||'T30/naive',process.argv[2]);
   else if (/^--cover(?:-(?:gradient|shadow|transparent|border|outline|backdrop|filter|pseudo))?(?:-none)?$/.test(process.argv[2]) ||
     ['--layout','--title','--detail'].includes(process.argv[2])) await matrix(process.argv[3],process.argv[2]);
   else {
