@@ -49,11 +49,35 @@ function requiredFields(expect,frame,first,last,short){
   if(expect.word)names.push('解说缺少 '+expect.word);
   if(expect.answer!==undefined)names.push('解说正文返回值');
   if(expect.refs)names.push('正文引用数量',...expect.refs.map((_,i)=>refField(i)));
+  if(expect.action)names.push('动作语义','递归公式','动作色调');
+  if(expect.table){
+    names.push('缓存表行数','缓存表 rowHeaders','缓存表 colHeaders','缓存表 activeCell','缓存表 sourceCells');
+    expect.table.cells.forEach((row,r)=>{
+      names.push('缓存表行 '+r+' 列数');
+      row.forEach((_,c)=>names.push('缓存格 ['+r+']['+c+'].text','缓存格 ['+r+']['+c+'].state'));
+    });
+  }
   if(expect.nodes){
     names.push('递归树节点数');
     for(const ref of expect.nodes)for(const field of ['路径','节点 label','节点角色','节点返回值'])names.push(treeField(ref)+' '+field);
   }
   return names;
+}
+
+// 按参考形状遍历，不能因实际表缺行、缺列或漏掉非活动格而少做比对。
+function cacheFacts(table,expected,fields){
+  equal(table?.cells?.length,expected.cells.length,'缓存表行数',fields);
+  for(const name of ['rowHeaders','colHeaders','activeCell','sourceCells']){
+    equal(table[name],expected[name],'缓存表 '+name,fields);
+  }
+  expected.cells.forEach((row,r)=>{
+    equal(table.cells[r]?.length,row.length,'缓存表行 '+r+' 列数',fields);
+    row.forEach((cell,c)=>{
+      const actual=table.cells[r][c],label='缓存格 ['+r+']['+c+']';
+      equal(actual?.text,cell.text,label+'.text',fields);
+      equal(actual?.state,cell.state,label+'.state',fields);
+    });
+  });
 }
 
 function stateFacts(frame,expect,fields) {
@@ -73,6 +97,10 @@ function stateFacts(frame,expect,fields) {
     equal(pairs.length,expect.vars.匹配对数,'匹配边数',fields);
     pairs.forEach((pair,i)=>equal(expect.matching.edges.some(e=>json(e)===json(pair)),true,'匹配边 '+i,fields));
     for(const i of [0,1])equal(new Set(pairs.map(p=>p[i])).size,Number(vars.匹配对数),'匹配互斥 '+i,fields);
+  }
+  if(expect.action){
+    equal(frame.stageState.formula,expect.formula,'递归公式',fields);
+    equal(frame.tone,expect.tone,'动作色调',fields);
   }
   if(expect.nodes){
     // 既检查路径和顺序，也核对已经返回的祖先、兄弟及非活动树。
@@ -126,6 +154,8 @@ function textFacts(frame,before,expect,next,pseudo,fields) {
     const refs=body.match(/[FW]\(\d+\)/g)||[];
     equal(refs.length,expect.refs.length,'正文引用数量',fields);
     expect.refs.forEach((ref,i)=>equal(refs[i],ref,refField(i),fields));
+    // 只比较正文。保留所有引用仍不能把进入、重复计算、返回、命中和写回互换。
+    equal(body,expect.action,'动作语义',fields);
     if(expect.answer!==undefined)equal(body.match(/(?:结果 |返回 )(\d+)/)?.[1],String(expect.answer),'解说正文返回值',fields);
   }
   const log=frame.auxState.logs?.at(-1)?.text;
@@ -174,6 +204,7 @@ export function auditGroup(route,group,tape,options={}) {
       }
       equal(f.activePseudoLines,[expect.line],'活动行',fields);
       stateFacts(f,expect,fields);
+      if(expect.table)cacheFacts(f.stageState.table,expect.table,fields);
       textFacts(f,frames[i-1],expect,expected[i+1],tape.pseudoCode,fields);
       equal(f.occurrence,ordinal,'动作次序',fields);
       const record={key,index:i,line:expect.line,ordinal,vars:variables(f),text:f.explanation,fields};
@@ -190,7 +221,7 @@ export function auditGroup(route,group,tape,options={}) {
     }catch(e){
       const kind=frames.length<expected.length?'缺失步骤':frames.length>expected.length?'多余步骤':
         [frames[i-1],frames[i+1]].some(g=>g&&g.explanation===f?.explanation&&g.occurrence===f?.occurrence)?'重复替换':'事实差异';
-      throw Error(location(i)+kind+' 期望 '+json(expect)+' '+e.message);
+      throw Error(location(i)+kind+' '+e.message+' 参考步骤 '+json({line:expect.line,vars:expect.vars}));
     }
   }
   equal(frames.length,expected.length,key+' 帧数');

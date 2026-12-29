@@ -1,4 +1,5 @@
 // 使用独立的本地 Chromium 配置执行浏览器验收。Node 22+，可用 CSLAB_BROWSER 指定可执行文件。
+import {changedRows} from './lib/paint-diff.mjs';
 import {reference} from './lib/reference.mjs';
 import {examples} from './lib/audit-lessons.mjs';
 import {decisions} from './lib/decisions.mjs';
@@ -46,6 +47,32 @@ async function viewport(width, height) {
   await evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 
+// 页面在同一帧序列中等待 CDP 回执，截图只留在 Node 进程内。
+// 按顺序成对采集，禁止把上一主图或上一视口的图片当作对照。
+let original;
+async function captureLayer({executionContextId,payload}){
+  let result;
+  try{
+    const {clip,hidden}=JSON.parse(payload);
+    const {data}=await send('Page.captureScreenshot',{format:'png',clip,fromSurface:true,captureBeyondViewport:false});
+    const png=Buffer.from(data,'base64');
+    if(!hidden){
+      original={png,clip};
+      result={};
+    }else{
+      if(!original||JSON.stringify(original.clip)!==JSON.stringify(clip))throw Error('缺少同区域原始截图');
+      result={rows:changedRows(original.png,png,clip)};
+      original=null;
+    }
+  }catch(error){
+    original=null;
+    result={error:error.message};
+  }
+  const reply=await send('Runtime.evaluate',{contextId:executionContextId,
+    expression:'window.finishLayerCapture('+JSON.stringify(result)+')'});
+  if(reply.exceptionDetails)throw Error('截图回调失败 '+reply.exceptionDetails.text);
+}
+
 async function connect() {
   const port = await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(Error('未取得本地浏览器端口')), 15000);
@@ -59,10 +86,16 @@ async function connect() {
   socket = new WebSocket(pages.find(p => p.type === 'page').webSocketDebuggerUrl);
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
+    if(message.method==='Runtime.bindingCalled'&&message.params.name==='captureMainLayer'){
+      void captureLayer(message.params);
+      return;
+    }
     pending.get(message.id)?.(message);
     pending.delete(message.id);
   };
   await once(socket, 'open');
+  await send('Runtime.enable');
+  await send('Runtime.addBinding',{name:'captureMainLayer'});
   await send('Page.navigate', { url: new URL('../index.html', import.meta.url).href });
   for (let i = 0; i < 100; i++) {
     await wait(50);
@@ -543,7 +576,7 @@ async function timers() {
 async function inspectLayout(rows, theme, mutation, decisions, fault, collapsed) {
   CSLab.setTheme(theme);
   CSLab.setPlayMode('step');
-  const errors = [], results = [], presets = [], samples = [], branches = [];
+  const errors = [], results = [], presets = [], samples = [], branches = [], comparisons=[];
   const rect = el => el.getBoundingClientRect();
   const frame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
   const style = el => getComputedStyle(el);
@@ -575,6 +608,38 @@ async function inspectLayout(rows, theme, mutation, decisions, fault, collapsed)
       throw Error(location.hash+' '+label+' 横溢出 '+root.scrollWidth+' '+offenders.slice(0,4).map(el=>el.outerHTML.slice(0,80)));
     }
   };
+  async function compareLayers(layers,clip,label){
+    const saved=layers.map(layer=>[layer,layer.getAttribute('style')]);
+    function capture(hidden){
+      return new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error(label+' 截图超时')),10000);
+        window.finishLayerCapture=({rows,error})=>{
+          clearTimeout(timer);
+          if(error)reject(Error(label+' 截图失败 '+error));
+          else resolve(rows);
+        };
+        window.captureMainLayer(JSON.stringify({clip,hidden}));
+      });
+    }
+    try{
+      await capture(false);
+      // opacity 保持几何与滚动位置，也能隐藏宿主的伪元素、滤镜和替换内容。
+      for(const [layer,css] of saved){
+        layer.setAttribute('style',(css||'')+';transition:none!important;opacity:0!important');
+      }
+      await frame();
+      const rows=await capture(true);
+      check(rows?.length===clip.height,label+' 像素差分行数不符');
+      return rows;
+    }finally{
+      delete window.finishLayerCapture;
+      for(const [layer,css] of saved){
+        if(css===null)layer.removeAttribute('style');
+        else layer.setAttribute('style',css);
+      }
+      check(saved.every(([layer,css])=>layer.getAttribute('style')===css),label+' 采样后样式未还原');
+    }
+  }
   const mobile=innerWidth<=960, sidebar=$('#sidebar'), centers=[];
   if(!mobile && sidebar.hidden!==collapsed)$('#sidebarToggleBtn').click();
   function centered(page){
@@ -649,47 +714,78 @@ async function inspectLayout(rows, theme, mutation, decisions, fault, collapsed)
       cover=document.createElement('div');
       cover.style.cssText='position:fixed;background:black;z-index:200;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px';
       if(fault.includes('gradient'))cover.style.background='linear-gradient(black,black)';
+      if(fault.includes('shadow'))cover.style.cssText+=';background:transparent;box-shadow:inset 0 0 0 2000px black';
+      if(fault.includes('transparent'))cover.style.background='transparent';
+      if(fault.includes('border'))cover.style.cssText+=';background:transparent;box-sizing:border-box;border-top:'+Math.ceil(r.height)+'px solid black';
+      if(fault.includes('outline'))cover.style.cssText+=';background:transparent;outline:1000px solid black;outline-offset:-1000px';
+      if(fault.includes('backdrop'))cover.style.cssText+=';background:transparent;backdrop-filter:brightness(0)';
+      if(fault.includes('filter'))cover.style.cssText+=';background:white;filter:brightness(0)';
+      if(fault.includes('pseudo')){
+        cover.style.background='transparent';
+        cover.id='mainCover';
+        const sheet=document.createElement('style');
+        sheet.textContent='#mainCover::before{content:"";position:absolute;inset:0;background:black}';
+        cover.append(sheet);
+      }
       if(fault.endsWith('-none'))cover.style.pointerEvents='none';
       document.body.append(cover);
     }
     const content=$('#workspace').clientWidth-parseFloat(style($('#workspace')).paddingInlineStart)*2;
     let height=0, run=0;
-    // 只在采样期间让相交的不透明层参与命中。由 Edge 按层叠上下文、z-index 和
-    // 同层绘制顺序排列几何命中，避免把可穿透的遮罩或位于主图背后的色块判断反了。
-    const layers=new Set(), restore=[];
+    const clip={x:Math.ceil(left),y:Math.ceil(top),width:Math.floor(right)-Math.ceil(left),
+      height:Math.floor(bottom)-Math.ceil(top),scale:1};
+    const layers=[],paint=[];
+    // 对普通盒按相交区的原生命中顺序排除主图背后的背景。
+    // 穿透指针、伪元素和跨层子节点无法仅凭宿主位置证明层级时保留截图兜底。
+    function behind(layer,b){
+      const x=(Math.max(b.left,left)+Math.min(b.right,right))/2;
+      const y=(Math.max(b.top,top)+Math.min(b.bottom,bottom))/2;
+      const stack=document.elementsFromPoint(x,y);
+      const target=stack.findIndex(box=>el.contains(box));
+      return target>=0&&stack.indexOf(layer)>target;
+    }
     let data;
     try {
+      // 先做几何筛选。绘制属性仅用于识别可能超出边界的效果与诊断，
+      // 相交盒一律进入差分，不允许通过未知 CSS、透明底色或穿透指针跳过。
       for(const layer of document.body.querySelectorAll('*')){
         if(el.contains(layer)||layer.contains(el))continue;
         const b=rect(layer);
-        if(b.right<=left||b.left>=right||b.bottom<=top||b.top>=bottom)continue;
+        const overlaps=b.right>left&&b.left<right&&b.bottom>top&&b.top<bottom;
+        if(!b.width&&!b.height&&!overlaps&&!layer.getClientRects().length)continue;
+        // Edge 可为折叠的 details 内容返回预布局矩形。只允许真实绘制的盒参与。
+        if(!layer.checkVisibility({checkOpacity:true,checkVisibilityCSS:true,contentVisibilityAuto:true}))continue;
         const s=style(layer);
-        if(!visible(layer)||s.visibility!=='visible')continue;
-        // 渐变、URL 和多层背景即使完全遮挡，底色也可以是透明的。
-        const image=s.backgroundImage!=='none';
-        const replaced=layer.matches('canvas,video,iframe,object,embed,svg image') ||
-          (layer instanceof HTMLImageElement && layer.complete && layer.naturalWidth>0);
-        const vector=layer instanceof SVGGraphicsElement && !layer.matches('svg,g,defs') &&
-          (s.fill!=='none'&&Number(s.fillOpacity)>0 || s.stroke!=='none'&&Number(s.strokeOpacity)>0);
-        const solid=!s.backgroundColor.startsWith('rgba(')&&!s.backgroundColor.includes(' / ');
-        if(!(solid||image||replaced||vector))continue;
-        let p=layer;
-        while(p && style(p).opacity==='1')p=p.parentElement;
-        if(p)continue;
-        layers.add(layer);
-        if(s.pointerEvents==='none'){
-          restore.push([layer,layer.getAttribute('style')]);
-          layer.style.setProperty('pointer-events','auto','important');
-        }
+        const outline=s.outlineStyle==='none'?0:parseFloat(s.outlineWidth)+parseFloat(s.outlineOffset);
+        const outside=outline>0&&b.right+outline>left&&b.left-outline<right&&b.bottom+outline>top&&b.top-outline<bottom;
+        if(!overlaps&&!outside&&s.position!=='fixed')continue;
+        const pseudo=['::before','::after'].some(p=>!['none','normal'].includes(getComputedStyle(layer,p).content));
+        if(!overlaps&&!outside&&!pseudo)continue;
+        if(!pseudo&&!layer.childElementCount&&overlaps&&behind(layer,b))continue;
+        if(layers.some(parent=>parent.contains(layer)))continue;
+        const effects=[];
+        if(s.backgroundImage!=='none'||s.backgroundColor!=='rgba(0, 0, 0, 0)')effects.push('背景');
+        if(s.boxShadow!=='none')effects.push('阴影');
+        if(['Top','Right','Bottom','Left'].some(d=>parseFloat(s['border'+d+'Width'])))effects.push('边框');
+        if(s.outlineStyle!=='none')effects.push('轮廓');
+        if(s.filter!=='none'||s.backdropFilter!=='none')effects.push('滤镜');
+        if(pseudo)effects.push('伪元素');
+        if(layer.matches('img,canvas,video,iframe,object,embed')||layer instanceof SVGGraphicsElement)effects.push('绘制元素');
+        layers.push(layer);
+        paint.push(layer.localName+'.'+(layer.id||layer.getAttribute('class')||'')+':'+(effects.join('+')||'透明或其他'));
       }
+      let diff=[];
+      if(layers.length&&clip.width>0&&clip.height>0){
+        check(devicePixelRatio===1&&!scrollX&&!scrollY,label+' 截图区坐标系不一致');
+        diff=await compareLayers(layers,clip,label);
+        comparisons.push([key,paint,diff.filter(Boolean).length,clip.height]);
+      }
+      // elementsFromPoint 按实际层叠顺序返回。透明层上也应当能找到下方的主图。
       function painted(x,y){
-        for(const box of document.elementsFromPoint(x,y)){
-          if(el.contains(box))return true;
-          if(layers.has(box))return false;
-        }
-        return false;
+        if(diff[Math.floor(y)-clip.y])return false;
+        return document.elementsFromPoint(x,y).some(box=>el.contains(box));
       }
-      for(let y=Math.ceil(top);y<Math.floor(bottom);y++) {
+      for(let y=clip.y;y<clip.y+clip.height;y++){
         const seen=[.25,.5,.75].some(t=>painted(left+(right-left)*t,y));
         run=seen?run+1:0;
         height=Math.max(height,run);
@@ -697,19 +793,15 @@ async function inspectLayout(rows, theme, mutation, decisions, fault, collapsed)
       data=[...el.querySelectorAll('text,li,td,strong,.mem-val,span,button,div')].some(e=>{
         if (!e.textContent.trim() || e.children.length || !visible(e)) return false;
         const b=rect(e),x=(b.left+b.right)/2,y=(b.top+b.bottom)/2;
-        return x>=left && x<=right && y>=top && y<=bottom && painted(x,y);
+        return x>=clip.x&&x<clip.x+clip.width&&y>=clip.y&&y<clip.y+clip.height&&painted(x,y);
       });
+      if(cover)check(layers.includes(cover)&&diff.length===clip.height,label+' 遮挡夹具未执行像素差分');
     } finally {
-      for(const [layer,css] of restore){
-        if(css===null)layer.removeAttribute('style');
-        else layer.setAttribute('style',css);
-        check(layer.getAttribute('style')===css,label+' 采样后样式未还原');
-      }
       cover?.remove();
     }
     initial();
     check(height>=160 && right-left>=content*(innerWidth>=1200?.6:.85) && data,
-      label+' cursor='+cursor+' 可见高度='+height+' 宽度='+(right-left)+'/'+content+' 数据命中='+data+' 遮挡或尺寸不足 '+JSON.stringify(r));
+      label+' cursor='+cursor+' 可见高度='+height+' 宽度='+(right-left)+'/'+content+' 数据命中='+data+' 遮挡或尺寸不足 '+paint.join(',')+' '+JSON.stringify(r));
     const controls=[...document.querySelectorAll('#playbackBar button,#playbackBar input,#vizMountHost .parameters summary')].filter(visible);
     for (const control of controls) {
       const b=rect(control);
@@ -812,7 +904,7 @@ async function inspectLayout(rows, theme, mutation, decisions, fault, collapsed)
     }
   }
   check(!errors.length,errors.join('、'));
-  return JSON.stringify({viewport:[innerWidth,innerHeight],theme,collapsed,centers,results,presets,samples,branches});
+  return JSON.stringify({viewport:[innerWidth,innerHeight],theme,collapsed,centers,results,presets,samples,branches,comparisons});
 }
 
 async function reloadLab() {
@@ -1367,6 +1459,10 @@ async function matrix(mutation, fault='') {
       continue;
     }
     const key=r=>r.code+'/'+r.mode;
+    if(fault.startsWith('--cover-transparent')){
+      const [sample]=report.comparisons;
+      if(sample?.[0]!==mutation||sample[2]!==0)throw Error(mutation+' '+w+' '+h+' '+theme+' 透明层差分异常');
+    }
     verifyKeys(rows.map(key),report.results.map(r=>r[0]),'路由');
     verifyKeys(rows.flatMap(r=>r.presets?.map(([p])=>key(r)+'/'+p)||[]),report.presets,'预设');
     verifyKeys(rows.filter(r=>r.sample).flatMap(r=>[r.sample,...(r.supplements||[])].map((_,i)=>key(r)+'/custom-'+String(i+1).padStart(2,'0'))),report.samples,'自定义');
@@ -1387,7 +1483,8 @@ try {
   else if(process.argv[2]==='--reject') {await evaluate(setup);await rejectionChecks(process.argv[3]);}
   else if(process.argv[2]==='--operations') {await evaluate(setup);await operationChecks(process.argv[3]);}
   else if (process.argv[2]==='--responsive') await responsiveChecks();
-  else if (['--cover','--cover-none','--cover-gradient','--cover-gradient-none','--layout','--title','--detail'].includes(process.argv[2])) await matrix(process.argv[3],process.argv[2]);
+  else if (/^--cover(?:-(?:gradient|shadow|transparent|border|outline|backdrop|filter|pseudo))?(?:-none)?$/.test(process.argv[2]) ||
+    ['--layout','--title','--detail'].includes(process.argv[2])) await matrix(process.argv[3],process.argv[2]);
   else {
   await evaluate(setup);
   await evaluate(scriptAttributes);

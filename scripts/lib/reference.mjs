@@ -405,35 +405,68 @@ export function reference(code, mode, x) {
           subLabel:[node.badge,node.result===undefined?'':'返回 '+node.result].filter(Boolean).join(' · '),
           colorRole:node===active?'active':node.badge?'highlight':'default'
         }));
-        Object.assign(steps[0],{refs:[name(x.n)],nodes:[],stack:[]});
-        let calls=0;
+        // 根据本次调用的读写时点复制整张表，后续递归不能回填较早的帧。
+        let calls=0,memoCalls=0,hits=0;
+        const counts=()=>({朴素调用:calls,记忆化调用:memoCalls,缓存命中:hits});
+        const columns=range(x.n+1);
+        const table=(write,reads=[])=>({
+          rowHeaders:['缓存'],colHeaders:columns,
+          activeCell:write===undefined?undefined:[0,write],
+          sourceCells:reads.map(i=>[0,i]),
+          cells:[columns.map(i=>({text:cache.get(i)??'—',state:'default'}))]
+        });
+        Object.assign(steps[0],{vars:counts(),refs:[name(x.n)],nodes:[],stack:[],table:table(),
+          action:'准备求 '+name(x.n)+'，调用栈和缓存均为空。',tone:'info'});
         function visit(k,memo,path=[]){
           const hit=memo&&cache.has(k);
           const node={tree:memo?'memoTree':'naiveTree',path,label:name(k),
             badge:hit?'缓存命中':!memo&&seen.has(k)?'重复计算':''};
           nodes.push(node);
           stack.push(node.label);
-          if(!memo){seen.add(k);calls++;}
-          function record(line,extra={}){
+          if(memo)memoCalls++;
+          else {seen.add(k);calls++;}
+          const label=name(k);
+          function record(line,action,extra={}){
             const refs=[name(k)];
             if(line===2&&k>1)refs.push(name(k-1),name(k-2));
-            emit(line,{朴素调用:calls},{refs,nodes:snapshot(node),stack:[...stack],...extra});
+            const reads=hit?[k]:line===6&&k>1?[k-1,k-2]:[];
+            emit(line,counts(),{refs,nodes:snapshot(node),stack:[...stack],action,
+              table:table(line===6?k:undefined,reads),tone:hit?'success':'info',...extra});
           }
           if(hit){
             node.result=cache.get(k);
-            record(5,{word:'下标 '+k+' 已有值 '+node.result});
+            hits++;
+            const word='下标 '+k+' 已有值 '+node.result;
+            record(5,label+' 命中缓存，直接返回并剪去子调用。缓存'+word+'，免去重复递归。',
+              {word,formula:label+' = 缓存['+k+'] = '+node.result});
           }else{
-            record(memo?4:2);
-            node.result=k<=1?(k||Number(letter==='W')):visit(k-1,memo,[...path,0])+visit(k-2,memo,[...path,1]);
+            if(memo)record(4,'进入 '+label+' 并检查对应缓存。',{formula:'缓存['+k+'] 尚未计算'});
+            else {
+              const reason=k<=1?'已到基例，无需再拆分。':'要先求 '+name(k-1)+' 和 '+name(k-2)+' 才能相加。';
+              record(2,(node.badge?'朴素递归再次计算 ':'朴素递归进入 ')+label+'。'+reason);
+            }
+            let formula;
+            if(k<=1){
+              node.result=k||Number(letter==='W');
+              formula=label+' = '+node.result+'（基例）';
+            }else{
+              const left=visit(k-1,memo,[...path,0]),right=visit(k-2,memo,[...path,1]);
+              node.result=left+right;
+              formula=label+' = '+name(k-1)+' + '+name(k-2)+' = '+left+' + '+right+' = '+node.result;
+            }
             if(memo)cache.set(k,node.result);
-            record(memo?6:3,{answer:node.result});
+            const action=memo?'将 '+label+' 的结果 '+node.result+' 写入缓存。':'朴素调用 '+label+' 返回 '+node.result+'。';
+            record(memo?6:3,action,{answer:node.result,formula});
           }
           stack.pop();
           return node.result;
         }
         const expected=visit(x.n,false);
         visit(x.n,true);
-        emit(7,{朴素调用:calls},{word:'均得到 '+expected,refs:[],nodes:snapshot(),stack:[]});
+        const word='均得到 '+expected;
+        emit(7,counts(),{word,refs:[],nodes:snapshot(),stack:[],tone:'success',table:table(x.n),
+          action:'两种算法'+word+(hits?'，记忆化共剪枝 '+hits+' 次。':'，本次没有重复子问题可剪枝。'),
+          formula:'朴素结果 '+expected+' = 记忆化结果 '+cache.get(x.n)});
       }else if(x.grid){
         const b=x.grid.map(r=>r.slice());
         for(const [i,row] of b.entries())for(const [j,v] of row.entries()){

@@ -72,6 +72,39 @@ test('V02 记忆化 W(4) 首次入栈不可省略',()=>{
   assert.match(tape.frames.at(-1).explanation,/得到 8/);
   for(const type of ['delete','replace','skip'])assert.throws(()=>challenge(data,r,g,tape,type,2),/memo-stairs.*2/);
 });
+test('T43 全部递归样本逐帧登记动作和缓存格，命中、空白与非活动格分别核验',()=>{
+  const route=routes.find(r=>r.code==='T43'&&r.mode==='memo');
+  for(const group of groups(route)){
+    const tape=run(route,group);
+    const {checked}=auditGroup(route,group,tape);
+    for(const [i,f] of tape.frames.entries()){
+      const fields=checked[i].fields;
+      assert.ok(fields.includes('动作语义'));
+      for(let c=0;c<=group.input.n;c++)for(const key of ['text','state']){
+        assert.ok(fields.includes('缓存格 [0]['+c+'].'+key),group.key+' '+i+' 列 '+c);
+      }
+    }
+    function corrupt(i,change,field){
+      const frames=tape.frames.slice();
+      frames[i]=structuredClone(frames[i]);
+      change(frames[i]);
+      assert.throws(()=>auditGroup(route,group,{...tape,frames}),e=>
+        e.message.includes(group.key)&&e.message.includes('原索引 '+i+' ')&&e.message.includes(field));
+    }
+    const last=tape.frames.length-1;
+    corrupt(0,f=>f.stageState.table.cells[0][0].text=999,'缓存格 [0][0].text');
+    corrupt(last,f=>f.stageState.table.cells[0][0].state='active','缓存格 [0][0].state');
+    corrupt(last,f=>f.stageState.table.cells[0].pop(),'列数');
+    corrupt(last,f=>f.stageState.table.cells.push([]),'缓存表行数');
+    corrupt(last,f=>f.stageState.table.activeCell=undefined,'缓存表 activeCell');
+    corrupt(1,f=>f.explanation=f.explanation.replace('。','。缓存命中，直接返回。'),'动作语义');
+    const hit=tape.frames.findIndex(f=>f.activePseudoLines.includes(5));
+    if(hit<0)continue;
+    corrupt(hit,f=>f.stageState.table.sourceCells=[],'缓存表 sourceCells');
+    corrupt(hit,f=>f.explanation=f.explanation.replace('命中缓存','未命中缓存'),'动作语义');
+  }
+});
+
 test('严格 CLI 逐项拒绝错误课程事实、递归对象和跳过的核验',()=>{
   const script=fileURLToPath(new URL('./review-mutations.mjs',import.meta.url));
   for(const [type,field] of Object.entries({
@@ -79,6 +112,7 @@ test('严格 CLI 逐项拒绝错误课程事实、递归对象和跳过的核验
     'reverse-missing':'actions.reverse.meaning','reverse-wrong':'actions.reverse.meaning',
     active:'缺失 活动行',ordinal:'缺失 动作次序',child:'解说正文子问题 1',root:'naiveTree root 节点 label',
     body:'解说正文调用对象',node:'naiveTree root.0 节点 label',
+    action:'动作语义',cache:'缓存格 [0][2].text','skip-action':'缺失 动作语义','skip-cache':'缺失 缓存表行数',
     textFacts:'缺失 解说',stateFacts:'缺失 画面'
   })){
     const {status,stdout,stderr}=spawnSync(process.execPath,[script,type],{encoding:'utf8'});
@@ -86,7 +120,12 @@ test('严格 CLI 逐项拒绝错误课程事实、递归对象和跳过的核验
     const location=type===field?'T01/default':type.startsWith('reverse-')?'T22/opposite':'T43/memo/memo-stairs';
     const line=stdout.split('\n').find(s=>s.includes(location)&&s.includes(field));
     assert.ok(line,type+' '+stdout+stderr);
-    if(location.startsWith('T43'))assert.match(line,/原索引 2 新索引 2/);
+    if(location.startsWith('T43')){
+      const i=type.endsWith('cache')?42:2;
+      assert.ok(line.includes('"n":5')&&line.includes('原索引 '+i+' 新索引 '+i),line);
+    }
+    if(type==='action')assert.match(line,/动作语义 期望 "朴素递归进入 .*实际 "缓存命中，直接返回/);
+    if(type==='cache')assert.match(line,/\.text 期望 2 实际 999/);
     if(type==='child')assert.match(line,/期望 "W\(3\)" 实际 "W\(999\)"/);
     if(type==='root')assert.match(line,/期望 "W\(5\)" 实际 "W\(999\)"/);
     if(['body','node'].includes(type))assert.match(line,/期望 "W\(4\)" 实际 "W\(999\)"/);

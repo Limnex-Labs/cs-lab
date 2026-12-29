@@ -8,18 +8,23 @@ const actions={
   'reverse-wrong':'row.actions.reverse.meaning=row.meaning;'
 };
 const frames={
+  action:'f.explanation=f.explanation.replace("朴素递归进入","缓存命中，直接返回");',
+  cache:'f.stageState.table.cells[0][2].text=999;',
+  'skip-action':'f.skipAction=true;',
   child:'f.explanation=f.explanation.replace("W(3)","W(999)");',
   root:'f.stageState.naiveTree.label="W(999)";',
   body:'f.explanation=f.explanation.replace("W(4)","W(999)");',
   node:'f.stageState.naiveTree.children[0].label="W(999)";'
 };
 const calls={
+  'skip-cache':'cacheFacts(f.stageState.table,expect.table,fields);',
   active:"equal(f.activePseudoLines,[expect.line],'活动行',fields);",
   ordinal:"equal(f.occurrence,ordinal,'动作次序',fields);",
   textFacts:'textFacts(f,frames[i-1],expect,expected[i+1],tape.pseudoCode,fields);',stateFacts:'stateFacts(f,expect,fields);'};
 const meta=Object.hasOwn(lessons,type)||Object.hasOwn(actions,type);
 const target=new URL(meta?'./lib/audit-lessons.mjs':'./lib/audit-frames.mjs',import.meta.url).href;
-const at='key==="T43/memo/memo-stairs"&&i===2';
+const index=['cache','skip-cache'].includes(type)?42:2;
+const at='key==="T43/memo/memo-stairs"&&i==='+index;
 let mark,replacement;
 if(Object.hasOwn(actions,type)){
   mark='require(row.result===result,';
@@ -40,7 +45,12 @@ registerHooks({
   load(url,context,next){
     const loaded=next(url,context);
     if(url!==target)return loaded;
-    const source=loaded.source.toString();
+    let source=loaded.source.toString();
+    if(type==='skip-action'){
+      const assertion="equal(body,expect.action,'动作语义',fields);";
+      if(source.split(assertion).length!==2)throw Error('动作断言不唯一');
+      source=source.replace(assertion,'if(!frame.skipAction)'+assertion);
+    }
     if(source.split(mark).length!==2)throw Error('变异目标不唯一 '+mark);
     applied=true;
     return {...loaded,source:source.replace(mark,replacement)};
