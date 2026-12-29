@@ -76,15 +76,19 @@ test('严格 CLI 逐项拒绝错误课程事实、递归对象和跳过的核验
   const script=fileURLToPath(new URL('./review-mutations.mjs',import.meta.url));
   for(const [type,field] of Object.entries({
     cost:'cost',start:'start',meaning:'meaning',
+    'reverse-missing':'actions.reverse.meaning','reverse-wrong':'actions.reverse.meaning',
+    active:'缺失 活动行',ordinal:'缺失 动作次序',child:'解说正文子问题 1',root:'naiveTree root 节点 label',
     body:'解说正文调用对象',node:'naiveTree root.0 节点 label',
     textFacts:'缺失 解说',stateFacts:'缺失 画面'
   })){
     const {status,stdout,stderr}=spawnSync(process.execPath,[script,type],{encoding:'utf8'});
     assert.equal(status,1,type+' '+stdout+stderr);
-    const location=type===field?'T01/default':'T43/memo/memo-stairs';
+    const location=type===field?'T01/default':type.startsWith('reverse-')?'T22/opposite':'T43/memo/memo-stairs';
     const line=stdout.split('\n').find(s=>s.includes(location)&&s.includes(field));
     assert.ok(line,type+' '+stdout+stderr);
-    if(type!==field)assert.match(line,/原索引 2 新索引 2/);
+    if(location.startsWith('T43'))assert.match(line,/原索引 2 新索引 2/);
+    if(type==='child')assert.match(line,/期望 "W\(3\)" 实际 "W\(999\)"/);
+    if(type==='root')assert.match(line,/期望 "W\(5\)" 实际 "W\(999\)"/);
     if(['body','node'].includes(type))assert.match(line,/期望 "W\(4\)" 实际 "W\(999\)"/);
   }
 });

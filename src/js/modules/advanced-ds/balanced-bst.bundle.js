@@ -529,7 +529,7 @@
     const at = (selector) => host.querySelector(selector);
     const form = at('[data-tree-keys]');
     const input = form.querySelector('input');
-    const error = at('[data-algo-status]');
+    const reject = CSLab.createFeedback(host, at('[data-algo-status]'));
     const canvas = at('[data-tree-canvas]');
     const empty = at('[data-tree-empty]');
     const rootInfo = at('[data-tree-root]');
@@ -546,6 +546,7 @@
     const player = ctx.createTimelinePlayer({ onFrame: renderFrame });
 
     function renderFrame(frame) {
+      reject.clear();
       const { tree, focus, subtree } = frame.stageState;
       const layout = treeDatum(tree, kind, focus, subtree);
       view.render(layout.root);
@@ -580,13 +581,7 @@
       if (frame.pause && player.getState().running) player.pause();
     }
 
-    function report(message) {
-      error.textContent = message;
-      error.hidden = !message;
-    }
-
     function load(tree, action, key, title) {
-      report('');
       currentTape = buildFrames(tree, kind, action, key, title);
       nextId = currentTape.frames.at(-1).stageState.tree.nextId;
       pseudo.setLines(currentTape.pseudoCode);
@@ -611,21 +606,27 @@
       event.preventDefault();
       const playback = player.getState();
       if (playback.canNext) {
-        report('请先播放或拖动进度条到最后一帧，再执行新操作。');
+        reject('请先播放或拖动进度条到最后一帧，再执行新操作。');
         return;
       }
       const raw = input.value.trim();
       if (!/^[+-]?\d+$/.test(raw)) {
-        report('请输入一个十进制整数键。');
+        reject('请输入一个十进制整数键。', input);
         return;
       }
       const parsed = ctx.validator.parseNumberArray(raw, { maxLen: 1, minVal: minKey, maxVal: maxKey });
       if (!parsed.ok) {
-        report('键值须在 ' + minKey + ' 至 ' + maxKey + ' 之间。');
+        reject('键值须在 ' + minKey + ' 至 ' + maxKey + ' 之间。', input);
         return;
       }
       const action = event.submitter?.dataset.action || 'insert';
-      load(currentTape.frames.at(-1).stageState.tree, action, parsed.data[0]);
+      const tree = currentTape.frames.at(-1).stageState.tree;
+      const key = parsed.data[0];
+      const exists = locate(tree, key, () => {}).id !== null;
+      if (action === 'insert' && exists) return reject('键 ' + key + ' 已存在，不能重复插入。', input);
+      if (action === 'insert' && Object.keys(tree.nodes).length >= limit) return reject('已达到 ' + limit + ' 个节点的可视上限。', input);
+      if (action === 'remove' && !exists) return reject(tree.root === null ? '树为空，无法删除。' : '键 ' + key + ' 不存在，无法删除。', input);
+      load(tree, action, key);
     }
 
     function onClick(event) {

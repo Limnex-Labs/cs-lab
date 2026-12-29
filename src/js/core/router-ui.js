@@ -450,9 +450,7 @@
     });
     var message = workspace.querySelector('[data-algo-code] .viz-explanation,[data-tree-pseudo] .viz-explanation,#vizMountHost .viz-step-log:not(.hidden):not([role="alert"])');
     var current = $('currentStep');
-    var rejected = current?.textContent && message?.matches('.viz-step-log') &&
-      /输入无效|先输入|参数校验|请输入|必须在|双端队列为空|队列已满|空栈，无法|队列为空，不能|演示最多显示/.test(message.textContent);
-    if (current && !rejected) current.textContent = workspace.querySelector('.algo-layout[hidden]') ? '' : message?.textContent || '';
+    if (current) current.textContent = workspace.querySelector('.algo-layout[hidden]') ? '' : message?.textContent || '';
     markSource();
     var stepping = snap.playMode === 'step';
     $('autoSpeedGroup').classList.toggle('hidden', stepping);
@@ -733,7 +731,7 @@
       logObserver = new MutationObserver(function () {
         if (page === generation && host.isConnected) syncPlayback();
       });
-      host.querySelectorAll('.viz-step-log').forEach(function (log) {
+      host.querySelectorAll('.viz-step-log:not([role="alert"])').forEach(function (log) {
         logObserver.observe(log, { childList: true, subtree: true, characterData: true });
       });
     }

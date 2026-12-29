@@ -43,11 +43,14 @@ function mount(id, mode) {
     load('modules/' + bundle + '.bundle');
   }
   const controls = {};
+  const createElement = env.document.createElement;
+  env.document.createElement = tag => tag === 'p' ? el('#dsError') : createElement(tag);
   function el(selector) {
     return controls[selector] ??= {
       addEventListener(type, fn) { this['on' + type] = fn; },
       click() { if (!this.disabled) this.onclick(); },
-      dataset: {},
+      id: selector.slice(1), dataset: {}, classList: { remove() {} },
+      getAttribute(key) { return this[key] ?? null; },
       setAttribute(key, value) { this[key] = value; },
       removeAttribute(key) { delete this[key]; },
       querySelector: el, appendChild() {}, querySelectorAll: () => [], replaceChildren() {}, style: {}, validity: {}, value: '',
@@ -55,7 +58,7 @@ function mount(id, mode) {
     };
   }
   const host = {
-    querySelector: el,
+    prepend() {}, querySelector: el,
     querySelectorAll: selectors => selectors.split(',').map(s => el(s.trim())),
     set innerHTML(html) {
       for (const [, key, value] of html.matchAll(/<input id="([^"]+)"[^>]*?value="([^"]*)"/g)) el('#' + key).value = value;
@@ -362,20 +365,16 @@ for (const [id, field, commands, mode] of [
         await m.finish();
         const after = m.snapshot();
         const valid = [lo,hi,'1e2'].includes(raw) || (write && raw === '');
-        assert.equal(m.state().total > 0, valid, command + ' ' + raw);
-        if (!valid) {
+        const absent = command.endsWith('Del') && valid && !before.nodes.some(n => n.val === Number(raw));
+        assert.equal(m.state().total > 0, valid && !absent, command + ' ' + raw);
+        if (!valid || absent) {
           assert.equal(draws, 0);
-          if (id === 'array') {
-            assert.deepEqual(after, before);
-            const error = m.el('#arrError');
-            assert.equal(error.hidden, false);
-            assert.match(error.textContent, /32 位有符号整数/);
-            assert.equal(input['aria-invalid'], 'true');
-            assert.equal(input['aria-describedby'], 'arrError');
-          } else {
-            assert.ok(after.logState.text && after.logState.text !== before.logState.text);
-            assert.deepEqual({ ...after, logState: null }, { ...before, logState: null });
-          }
+          assert.deepEqual(after, before);
+          const error = m.el(id === 'array' ? '#arrError' : '#dsError');
+          assert.equal(error.hidden, false);
+          assert.match(error.textContent, absent ? /未找到/ : id === 'array' ? /32 位有符号整数/ : /安全整数/);
+          assert.equal(input['aria-invalid'], 'true');
+          assert.equal(input['aria-describedby'], error.id);
         } else if (write) {
           const values = after.arr ?? after.buf ?? after.nodes.map(n => n.val);
           assert.ok(values.includes(raw === '' ? 55 : Number(raw)), command);
@@ -415,6 +414,81 @@ test('数组拒绝越界访问和删除时保留完整快照与历史，合法�
       await flush();
       assert.ok(error.hidden && !error.textContent && !input['aria-invalid'] && !input['aria-describedby']);
     }
+  }
+});
+
+test('单链表非法位置保留插入末帧，回放、合法插入和重置均清除关联', async () => {
+  const m = mount('singly-linked-list'), field = m.el('#sllIdx'), error = m.el('#dsError');
+  m.el('#sllVal').value = '33';
+  field.value = '99';
+  m.click('sllIns');
+  assert.equal(m.state().total, 0);
+  assert.equal(field['aria-invalid'], 'true');
+  m.app.reset();
+  assert.ok(error.hidden && !field['aria-invalid'] && !field['aria-describedby']);
+  field.value = '2';
+  m.click('sllIns');
+  await m.finish();
+  assert.equal(m.state().cursor, 3);
+  assert.equal(m.state().total, 4);
+  for (const action of ['replay','sllIns','sllReset']) {
+    const before = [m.snapshot(), m.state()];
+    field.value = '99';
+    m.click('sllIns');
+    await flush();
+    assert.deepEqual([m.snapshot(), m.state()], before);
+    assert.match(error.textContent, /插入位置范围/);
+    assert.equal(field['aria-invalid'], 'true');
+    assert.equal(field['aria-describedby'], error.id);
+    if (action === 'replay') {
+      assert.ok(m.app.stepPrev());
+      assert.ok(m.app.stepNext());
+      assert.deepEqual([m.snapshot(), m.state()], before);
+    } else {
+      field.value = '1';
+      m.click(action);
+      await m.finish();
+    }
+    assert.ok(error.hidden && !field['aria-invalid'] && !field['aria-describedby']);
+  }
+});
+
+test('顺序、循环与链式栈队列在空取、满插时不提交新快照', async () => {
+  for (const [id,mode,count,pop,peek,push,reset,limit] of [
+    ['stack','array',3,'stkPopBtn','stkPeekBtn','stkPushBtn','stkResetBtn',8],
+    ['stack','linked',3,'linkedStackPop','linkedStackPeek','linkedStackPush','linkedStackReset',8],
+    ['queue','linear',3,'qDeqBtn','qPeekBtn','qEnqBtn','qResetBtn',6],
+    ['queue','circular',4,'cqDeqBtn','cqPeekBtn','cqEnqBtn','cqResetBtn',8],
+    ['queue','linked',3,'linkedQueueDeq','linkedQueuePeek','linkedQueueEnq','linkedQueueReset',0]
+  ]) {
+    const m = mount(id, mode), error = m.el('#dsError');
+    const click = name => m.el('#' + name).click();
+    const snap = () => [m.snapshot(), m.state()];
+    function refuse(name, pattern) {
+      const before = snap();
+      click(name);
+      assert.deepEqual(snap(), before, name);
+      assert.equal(error.role, 'alert');
+      assert.match(error.textContent, pattern);
+      assert.ok(m.app.stepPrev() && error.hidden && m.app.stepNext());
+      assert.deepEqual(snap(), before, name);
+    }
+    for (let i=0; i<count; i++) click(pop);
+    assert.equal(m.state().cursor, 1);
+    assert.equal(m.state().total, 2);
+    refuse(pop, /空/);
+    refuse(peek, /空/);
+    click(pop);
+    click(push);
+    assert.ok(error.hidden);
+    click(reset);
+    if (!limit) continue;
+    for (let i=count; i<limit; i++) click(push);
+    refuse(push, /满|上限|最多/);
+    if (mode==='linear') { click(pop); refuse(push, /假溢出/); }
+    click(push);
+    click(reset);
+    assert.ok(error.hidden);
   }
 });
 

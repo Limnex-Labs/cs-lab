@@ -396,22 +396,44 @@ export function reference(code, mode, x) {
     }
     case 'T43': {
       if(mode==='memo'){
-        const letter=x.problem==='fib'?'F':'W', cache=new Map(),stack=[];
+        const letter=x.problem==='fib'?'F':'W',cache=new Map(),stack=[],seen=new Set();
+        const name=k=>letter+'('+k+')';
+        // 独立按先序记录调用和返回。每帧留存两棵树的全部路径，已退出的分支也必须保留。
+        const nodes=[];
+        const snapshot=active=>nodes.map(node=>({
+          tree:node.tree,path:node.path,label:node.label,
+          subLabel:[node.badge,node.result===undefined?'':'返回 '+node.result].filter(Boolean).join(' · '),
+          colorRole:node===active?'active':node.badge?'highlight':'default'
+        }));
+        Object.assign(steps[0],{refs:[name(x.n)],nodes:[],stack:[]});
         let calls=0;
         function visit(k,memo,path=[]){
-          const label=letter+'('+k+')';
-          stack.push(label);
-          const call={tree:memo?'memoTree':'naiveTree',path,label};
-          if(!memo||!cache.has(k))emit(memo?4:2,{朴素调用:memo?calls:++calls},{stack:[...stack],call});
-          if(memo&&cache.has(k)){
-            emit(5,{}, {stack:[...stack],call,word:'下标 '+k+' 已有值 '+cache.get(k)});
-            stack.pop();return cache.get(k);
+          const hit=memo&&cache.has(k);
+          const node={tree:memo?'memoTree':'naiveTree',path,label:name(k),
+            badge:hit?'缓存命中':!memo&&seen.has(k)?'重复计算':''};
+          nodes.push(node);
+          stack.push(node.label);
+          if(!memo){seen.add(k);calls++;}
+          function record(line,extra={}){
+            const refs=[name(k)];
+            if(line===2&&k>1)refs.push(name(k-1),name(k-2));
+            emit(line,{朴素调用:calls},{refs,nodes:snapshot(node),stack:[...stack],...extra});
           }
-          const answer=k<=1?(k||Number(letter==='W')):visit(k-1,memo,[...path,0])+visit(k-2,memo,[...path,1]);
-          if(memo)cache.set(k,answer);
-          emit(memo?6:3,{}, {call,answer});stack.pop();return answer;
+          if(hit){
+            node.result=cache.get(k);
+            record(5,{word:'下标 '+k+' 已有值 '+node.result});
+          }else{
+            record(memo?4:2);
+            node.result=k<=1?(k||Number(letter==='W')):visit(k-1,memo,[...path,0])+visit(k-2,memo,[...path,1]);
+            if(memo)cache.set(k,node.result);
+            record(memo?6:3,{answer:node.result});
+          }
+          stack.pop();
+          return node.result;
         }
-        const expected=visit(x.n,false);visit(x.n,true);emit(7,{朴素调用:calls},{word:'均得到 '+expected});
+        const expected=visit(x.n,false);
+        visit(x.n,true);
+        emit(7,{朴素调用:calls},{word:'均得到 '+expected,refs:[],nodes:snapshot(),stack:[]});
       }else if(x.grid){
         const b=x.grid.map(r=>r.slice());
         for(const [i,row] of b.entries())for(const [j,v] of row.entries()){

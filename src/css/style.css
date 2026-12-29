@@ -378,6 +378,7 @@ button, input, select {
 .app-shell {
   display: flex;
   padding-top: var(--topbar-h);
+  padding-inline-start: var(--sidebar-w);
   min-height: 100vh;
 }
 
@@ -590,7 +591,7 @@ button, input, select {
 
 /* ================= Workspace ================= */
 .workspace {
-  margin-left: var(--sidebar-w);
+  margin-inline: auto;
   flex: 1;
   min-width: 0;
   padding: 22px 26px 48px;
@@ -2053,7 +2054,8 @@ button, input, select {
   .sidebar { width: min(320px, 90vw); visibility: hidden; transform: translateX(-100%); }
   .sidebar.open { visibility: visible; transform: translateX(0); box-shadow: var(--shadow-md); }
   .sidebar-backdrop.open { display: block; position: fixed; inset: var(--topbar-h) 0 0; background: rgb(15 23 42 / 45%); z-index: 25; }
-  .workspace { margin-left: 0; padding: 16px 14px 40px; }
+  .app-shell { padding-inline-start: 0; }
+  .workspace { padding: 16px 14px 40px; }
   .stack-layout, .code-grid.split { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
@@ -2078,7 +2080,8 @@ button, input, select {
 [hidden] { display: none !important; }
 :focus-visible { outline: 3px solid var(--focus) !important; outline-offset: 2px; }
 body.modal { overflow-y: hidden; }
-body.expanded-workspace .workspace { margin-left: 0; }
+body.expanded-workspace .app-shell { padding-inline-start: 0; }
+body.expanded-workspace .topbar { padding-inline: max(18px, (100% - 1360px) / 2 + 20px); }
 #navTools, #sidebarView, .topbar { display: flex; align-items: center; gap: var(--space); }
 #navTools .sidebar-search { margin: 0; padding: 0; width: clamp(140px, 18vw, 320px); }
 #topicSearch { padding: 8px 32px 8px 12px; }

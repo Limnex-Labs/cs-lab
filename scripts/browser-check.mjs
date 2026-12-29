@@ -540,7 +540,7 @@ async function timers() {
 }
 
 // 按冻结清单识别主图，避免把同页辅助数组和矩阵当成演示主体。
-async function inspectLayout(rows, theme, mutation, decisions, fault) {
+async function inspectLayout(rows, theme, mutation, decisions, fault, collapsed) {
   CSLab.setTheme(theme);
   CSLab.setPlayMode('step');
   const errors = [], results = [], presets = [], samples = [], branches = [];
@@ -575,13 +575,35 @@ async function inspectLayout(rows, theme, mutation, decisions, fault) {
       throw Error(location.hash+' '+label+' 横溢出 '+root.scrollWidth+' '+offenders.slice(0,4).map(el=>el.outerHTML.slice(0,80)));
     }
   };
+  const mobile=innerWidth<=960, sidebar=$('#sidebar'), centers=[];
+  if(!mobile && sidebar.hidden!==collapsed)$('#sidebarToggleBtn').click();
+  function centered(page){
+    function sample(open){
+      const main=rect($('#workspace'));
+      const offset=open&&!mobile?rect(sidebar).right:0;
+      const left=main.left-offset,right=document.documentElement.clientWidth-main.right;
+      const tag=[page,innerWidth,theme,open?'展开':'收起'].join(' ');
+      check((mobile?sidebar.classList.contains('open'):!sidebar.hidden)===open,tag+' 导航状态错误');
+      check(left>=-1 && right>=-1 && Math.abs(left-right)<=1,tag+' 主体偏移 '+left+'/'+right);
+      overflow(tag);
+      centers.push([page,open,left,right]);
+    }
+    sample(!mobile&&!collapsed);
+    if(mobile){
+      // 抽屉主动遮住内容，只在关闭后测主图；背景工作区不应发生横移。
+      $('#sidebarToggleBtn').click();
+      sample(true);
+      $('#closeNav').click();
+      check(!sidebar.classList.contains('open'),page+' 抽屉未关闭');
+    }
+  }
   window.addEventListener('error', e=>errors.push(e.message));
   window.addEventListener('unhandledrejection', e=>errors.push(String(e.reason)));
   for (const hash of ['#overview','#roadmap']) {
     location.hash=hash;
     await tick();
     await frame();
-    overflow(hash);
+    centered(hash);
   }
   for (const row of rows) {
     const {code,id,mode,target,actions,sample}=row;
@@ -598,6 +620,7 @@ async function inspectLayout(rows, theme, mutation, decisions, fault) {
       return s.cursor;
     };
     const cursor=initial();
+    centered(key);
     check(matches.length===1,label+' cursor='+cursor+' 主目标匹配数='+matches.length);
     const el=matches[0];
     await document.fonts.ready;
@@ -619,12 +642,14 @@ async function inspectLayout(rows, theme, mutation, decisions, fault) {
         right=Math.min(right,b.left+p.clientLeft+p.clientWidth);
       }
     }
+    let cover;
     if (mutation===key && fault.startsWith('--cover')) {
       const aux=host.querySelector(code==='T32'?'.viz-matrix':'.viz-array[aria-label*="输出"]');
       check(aux && visible(aux) && rect(aux).top>=r.bottom-1,label+' 缺少独立辅助图');
-      const cover=document.createElement('div');
+      cover=document.createElement('div');
       cover.style.cssText='position:fixed;background:black;z-index:200;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px';
-      if(fault==='--cover-none')cover.style.pointerEvents='none';
+      if(fault.includes('gradient'))cover.style.background='linear-gradient(black,black)';
+      if(fault.endsWith('-none'))cover.style.pointerEvents='none';
       document.body.append(cover);
     }
     const content=$('#workspace').clientWidth-parseFloat(style($('#workspace')).paddingInlineStart)*2;
@@ -639,7 +664,15 @@ async function inspectLayout(rows, theme, mutation, decisions, fault) {
         const b=rect(layer);
         if(b.right<=left||b.left>=right||b.bottom<=top||b.top>=bottom)continue;
         const s=style(layer);
-        if(!visible(layer)||!s.backgroundColor.startsWith('rgb('))continue;
+        if(!visible(layer)||s.visibility!=='visible')continue;
+        // 渐变、URL 和多层背景即使完全遮挡，底色也可以是透明的。
+        const image=s.backgroundImage!=='none';
+        const replaced=layer.matches('canvas,video,iframe,object,embed,svg image') ||
+          (layer instanceof HTMLImageElement && layer.complete && layer.naturalWidth>0);
+        const vector=layer instanceof SVGGraphicsElement && !layer.matches('svg,g,defs') &&
+          (s.fill!=='none'&&Number(s.fillOpacity)>0 || s.stroke!=='none'&&Number(s.strokeOpacity)>0);
+        const solid=!s.backgroundColor.startsWith('rgba(')&&!s.backgroundColor.includes(' / ');
+        if(!(solid||image||replaced||vector))continue;
         let p=layer;
         while(p && style(p).opacity==='1')p=p.parentElement;
         if(p)continue;
@@ -670,7 +703,9 @@ async function inspectLayout(rows, theme, mutation, decisions, fault) {
       for(const [layer,css] of restore){
         if(css===null)layer.removeAttribute('style');
         else layer.setAttribute('style',css);
+        check(layer.getAttribute('style')===css,label+' 采样后样式未还原');
       }
+      cover?.remove();
     }
     initial();
     check(height>=160 && right-left>=content*(innerWidth>=1200?.6:.85) && data,
@@ -777,7 +812,7 @@ async function inspectLayout(rows, theme, mutation, decisions, fault) {
     }
   }
   check(!errors.length,errors.join('、'));
-  return JSON.stringify({viewport:[innerWidth,innerHeight],theme,results,presets,samples,branches});
+  return JSON.stringify({viewport:[innerWidth,innerHeight],theme,collapsed,centers,results,presets,samples,branches});
 }
 
 async function reloadLab() {
@@ -937,6 +972,114 @@ async function responsiveChecks() {
   }
 }
 
+async function rejections(rows,mutation){
+  const done=[], failures=[];
+  const queues={
+    'T04/array':[3,'stkPopBtn','stkPeekBtn','stkPushBtn'],
+    'T04/linked':[3,'linkedStackPop','linkedStackPeek','linkedStackPush'],
+    'T05/linear':[3,'qDeqBtn','qPeekBtn','qEnqBtn'],
+    'T05/circular':[4,'cqDeqBtn','cqPeekBtn','cqEnqBtn'],
+    'T05/linked':[3,'linkedQueueDeq','linkedQueuePeek','linkedQueueEnq']
+  };
+  for(const r of rows){
+    const key=r.code+'/'+r.mode;
+    try{
+      await go(r.id,r.mode==='default'?null:r.mode);
+      const host=$('#vizMountHost');
+      host.querySelectorAll('details').forEach(box=>box.open=true);
+      const get=name=>{
+        const el=host.querySelector(name.startsWith('[')?name:'#'+name);
+        check(el,key+' 缺少 '+name);
+        return el;
+      };
+      const click=async name=>{
+        const button=get(name);
+        check(!button.disabled,key+' 不可操作 '+name);
+        button.click();
+        await tick();
+      };
+      const run=async name=>{await click(name);await finish();};
+      const error=host.querySelector('[role="alert"]');
+      const stage=()=>host.querySelector(r.target);
+      const snapshot=()=>JSON.stringify([CSLab.getRunnerState(),$('#currentStep').innerHTML,stage()?.innerHTML,
+        host.querySelector('.viz-step-log:not([role=alert])')?.innerHTML]);
+      const clear=controls=>check(error.hidden&&!error.textContent&&controls.every(c=>
+        !c.hasAttribute('aria-invalid')&&!(c.getAttribute('aria-describedby')||'').split(' ').includes(error.id)),key+' 未清除错误');
+      async function refuse(command,controls=[]){
+        const before=snapshot();
+        await click(command);
+        if(mutation===command)$('#currentStep').textContent=error.textContent;
+        check(snapshot()===before,key+' '+command+' 拒绝后画布、原解释或历史丢失');
+        check(error.getClientRects().length&&error.textContent.trim()&&controls.every(c=>
+          c.getAttribute('aria-invalid')==='true'&&(c.getAttribute('aria-describedby')||'').split(' ').includes(error.id)),
+          key+' '+command+' 无独立提示或未关联错误输入');
+      }
+      async function replay(command,total,controls=[]){
+        const state=CSLab.getRunnerState(), before=snapshot();
+        check(state.total===total&&state.cursor===total-1,key+' '+command+' 末帧不符');
+        await refuse(command,controls);
+        CSLab.stepPrev();await tick();clear(controls);
+        check(CSLab.getRunnerState().cursor===total-2,key+' 回退丢失');
+        CSLab.stepNext();await tick();
+        check(snapshot()===before,key+' 拒绝后重放不一致');
+      }
+      async function invalid(field,bad,command,recover,extra=[]){
+        const input=get(field),old=input.value,controls=[input,...extra.map(get)];
+        input.value=bad;
+        await refuse(command,controls);
+        input.value=old;
+        await click(recover);clear(controls);
+      }
+      check(error&&stage(),key+' 缺少错误区或画布');
+      if(queues[key]){
+        const [count,pop,peek,push]=queues[key];
+        for(let i=0;i<count;i++)await run(pop);
+        await replay(pop,2);
+        await refuse(peek);
+        await run(push);clear([]);
+      }else switch(r.code){
+        case 'T01': await run('arrDelBtn');await invalid('arrIdx','99','arrAccBtn','arrResetBtn');break;
+        case 'T02': {
+          get('sllVal').value='33';get('sllIdx').value='2';await run('sllInsBtn');
+          get('sllIdx').value='99';await replay('sllInsBtn',4,[get('sllIdx')]);
+          await invalid('sllIdx','99','sllInsBtn','sllResetBtn');break;
+        }
+        case 'T03': await run('dllHeadBtn');await invalid('dllVal','1.5','dllTailBtn','dllResetBtn');break;
+        case 'T06':
+          for(let i=0;i<3;i++)await run('dqPopBackBtn');
+          await refuse('dqPopBackBtn');await run('dqResetBtn');clear([]);break;
+        case 'T07': await invalid('strStart','99','strSlice','strLoad',['strBound']);break;
+        case 'T08': await invalid('htKey','','htPutBtn','htResetBtn');break;
+        case 'T09': await run('gtDelBtn');await refuse('gtDelBtn');await run('gtResetBtn');clear([]);break;
+        case 'T10': await invalid('btIndex','99','btInsert','btReset');break;
+        case 'T11': await invalid('bstVal','1.5','bstInsBtn','bstResetBtn');break;
+        case 'T12': await invalid('grV',get('grU').value,'grAddEBtn','grResetBtn',['grU']);break;
+        case 'T34': await invalid('hpVal','10000','hpPushBtn','hpResetBtn');break;
+        case 'T35': case 'T36': {
+          const submit='[data-mono-form] button[type=submit]';
+          await invalid(r.code==='T35'?'[data-mono-values]':'[data-mono-k]',r.code==='T35'?'x':'0',submit,submit);break;
+        }
+        case 'T37': await invalid('ufA','','ufFindBtn','ufResetBtn');break;
+        case 'T38': await invalid('trWord','x1','trSearchBtn','trResetBtn');break;
+        case 'T39': case 'T40': await invalid('[data-range-field=values]','x','[data-range-action=build]','[data-range-action=build]');break;
+        case 'T41': case 'T42': await invalid('[data-tree-keys] input','x','[data-action=insert]','[data-action=reset]');break;
+        default: throw Error(key+' 未登记拒绝路径');
+      }
+      check(!host.querySelector('[role=alert]:not([hidden])'),key+' 错误残留');
+      done.push(key);
+    }catch(error){ failures.push(key+' '+error.message); }
+  }
+  check(!failures.length,failures.join('\n'));
+  return JSON.stringify(done);
+}
+
+async function rejectionChecks(mutation){
+  const expected=routes.filter(r=>r.actions);
+  const done=JSON.parse(await evaluate(rejections,expected,mutation));
+  verifyKeys(expected.map(r=>r.code+'/'+r.mode),done,'拒绝与恢复');
+  console.log('数据结构拒绝与恢复',done.length);
+}
+
 async function operations(rows,mutation) {
   const results=[], failures=[];
   for(const r of rows.filter(r=>r.actions)){
@@ -968,14 +1111,14 @@ async function operations(rows,mutation) {
       for(let i=0;i<2;i++)await click('PushBack');
       const full=snap();
       await click('PushBack');
-      check(log().textContent.includes('已满')&&JSON.stringify(full)===JSON.stringify(snap()),key+' 满时拒绝');
+      check($('#dsError').textContent.includes('已满')&&JSON.stringify(full)===JSON.stringify(snap()),key+' 满时拒绝');
       for(const v of [10,10,10,20,30,40,10,10]){
         await click('PopFront');
         check(read().includes('= '+v+'，'),key+' 出队次序 '+v);
       }
       const empty=snap();
       await click('PopBack');
-      check(log().textContent.includes('为空')&&JSON.stringify(empty)===JSON.stringify(snap()),key+' 空时拒绝');
+      check($('#dsError').textContent.includes('为空')&&JSON.stringify(empty)===JSON.stringify(snap()),key+' 空时拒绝');
       await click('PushBack');
       check(read().includes('进一格至 0'),key+' 右端入队回绕');
       await click('PopBack');
@@ -1203,15 +1346,21 @@ async function operationChecks(mutation){
 async function matrix(mutation, fault='') {
   const failures=[];
   const sizes=[[1440,900],[1280,800],[768,1024],[390,844]];
-  const completed=[];
+  if(!mutation||fault==='--layout')sizes.unshift([1920,1080]);
+  const completed=[],planned=[];
+  for(const [w,h] of sizes)for(const theme of ['light','dark']){
+    for(const collapsed of w>960&&(!mutation||fault==='--layout')?[false,true]:[false]){
+      planned.push({w,h,theme,collapsed});
+    }
+  }
   const rows=mutation?routes.filter(r=>r.code+'/'+r.mode===mutation):routes;
   if (!rows.length) throw Error('未知主图 '+mutation);
-  for (const [w,h] of sizes) for (const theme of ['light','dark']) {
+  for (const {w,h,theme,collapsed} of planned) {
     await viewport(w,h);
     await reloadLab();
     let report;
     try {
-      report=JSON.parse(await evaluate(inspectLayout,rows,theme,mutation,decisions,fault));
+      report=JSON.parse(await evaluate(inspectLayout,rows,theme,mutation,decisions,fault,collapsed));
     } catch(error) {
       if(!mutation)throw error;
       failures.push(error.message.split('\n')[0]);
@@ -1222,19 +1371,23 @@ async function matrix(mutation, fault='') {
     verifyKeys(rows.flatMap(r=>r.presets?.map(([p])=>key(r)+'/'+p)||[]),report.presets,'预设');
     verifyKeys(rows.filter(r=>r.sample).flatMap(r=>[r.sample,...(r.supplements||[])].map((_,i)=>key(r)+'/custom-'+String(i+1).padStart(2,'0'))),report.samples,'自定义');
     verifyKeys(Object.keys(decisions).filter(k=>!mutation||k.startsWith(mutation+'/')).map(k=>k.slice(0,-2)+'custom-'+k.slice(-2)),report.branches,'可见决策');
-    completed.push(report.viewport.join('x')+'/'+report.theme);
+    const pages=['#overview','#roadmap',...rows.map(key)];
+    verifyKeys(pages.flatMap(page=>(w<=960?[false,true]:[!collapsed]).map(open=>page+'/'+open)),
+      report.centers.map(([page,open])=>page+'/'+open),'居中页面与导航');
+    completed.push(report.viewport.join('x')+'/'+report.theme+'/'+report.collapsed);
   }
   if(failures.length)throw Error(failures.join('\n'));
-  verifyKeys([[1440,900],[1280,800],[768,1024],[390,844]].flatMap(s=>['light','dark'].map(t=>s.join('x')+'/'+t)),completed,'视口主题');
+  verifyKeys(planned.map(({w,h,theme,collapsed})=>w+'x'+h+'/'+theme+'/'+collapsed),completed,'视口主题与导航');
   console.log('Edge',completed,mutation?'定向检查 '+mutation:'各 90 路由、222 预设、59 自定义及 30 补样');
 }
 
 try {
   await connect();
   if(process.argv[2]==='--source') {await evaluate(setup);await codeChecks();}
+  else if(process.argv[2]==='--reject') {await evaluate(setup);await rejectionChecks(process.argv[3]);}
   else if(process.argv[2]==='--operations') {await evaluate(setup);await operationChecks(process.argv[3]);}
   else if (process.argv[2]==='--responsive') await responsiveChecks();
-  else if (['--cover','--cover-none','--layout','--title','--detail'].includes(process.argv[2])) await matrix(process.argv[3],process.argv[2]);
+  else if (['--cover','--cover-none','--cover-gradient','--cover-gradient-none','--layout','--title','--detail'].includes(process.argv[2])) await matrix(process.argv[3],process.argv[2]);
   else {
   await evaluate(setup);
   await evaluate(scriptAttributes);
@@ -1282,6 +1435,7 @@ try {
   await evaluate(sweep);
   await evaluate(timers);
   await reloadLab();
+  await rejectionChecks();
   await operationChecks();
   await codeChecks();
   await responsiveChecks();

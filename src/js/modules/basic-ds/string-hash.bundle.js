@@ -382,7 +382,9 @@ if __name__ == "__main__":
       makeStepBar(at('Log'), state.message, state.complexity, state.tone);
     }
 
+    const reject = CSLab.createFeedback(host);
     const runner = helpers.createRunner({
+      clearError: reject.clear,
       capture: () => state,
       restore: (frame) => { state = frame; render(); }
     });
@@ -406,26 +408,24 @@ if __name__ == "__main__":
     function readText() {
       const value = at('Text').value;
       if (!validate(value)) {
-        report('主串最多 15 个码点，且不可包含 NUL。', '输入校验', 'danger');
+        reject('主串最多 15 个码点，且不可包含 NUL。', at('Text'));
         return null;
       }
       return value;
     }
 
     at('Load').onclick = function () {
-      runner.start();
       const text = readText();
       if (text !== null) setValue(text, '已载入主串。后续操作使用当前逻辑视图中的值。', 'O(n)');
     };
 
     function cut(byLength) {
-      runner.start();
-      const start = at('Start').valueAsNumber;
-      const bound = at('Bound').valueAsNumber;
+      const start = CSLab.validator.readInteger(at('Start'));
+      const bound = CSLab.validator.readInteger(at('Bound'));
       const end = byLength ? start + bound : bound;
       const chars = Array.from(state.value);
       if (!Number.isInteger(start) || !Number.isInteger(bound) || start < 0 || end < start || end > chars.length) {
-        report('范围越界。需要 0 ≤ 起点 ≤ 结束下标 ≤ ' + chars.length + '。', '输入校验', 'danger');
+        reject('范围越界。需要 0 ≤ 起点 ≤ 结束下标 ≤ ' + chars.length + '。', at('Start'), at('Bound'));
         return;
       }
       setValue(chars.slice(start, end).join(''),
@@ -435,20 +435,18 @@ if __name__ == "__main__":
     at('Substr').onclick = () => cut(true);
     at('Slice').onclick = () => cut(false);
     at('Concat').onclick = function () {
-      runner.start();
       const joined = state.value + at('Suffix').value;
       if (!validate(joined)) {
-        report('拼接结果最多 15 个码点，且不可包含 NUL。', '容量越界', 'danger');
+        reject('拼接结果最多 15 个码点，且不可包含 NUL。', at('Suffix'));
         return;
       }
       setValue(joined, '已将后缀拼接到当前串。', 'O(n + m)');
     };
 
     at('Match').onclick = function () {
-      runner.start();
       const query = at('Pattern').value;
       if (!validate(query)) {
-        report('模式串最多 15 个码点，且不可包含 NUL。', '输入校验', 'danger');
+        reject('模式串最多 15 个码点，且不可包含 NUL。', at('Pattern'));
         return;
       }
       const text = Array.from(state.value);
@@ -589,8 +587,8 @@ if __name__ == "__main__":
       return { ...info, steps: steps, found: -1, slot: reusable };
     }
 
-    function entries() {
-      return state.mode === 'chaining' ? state.table.flat() : state.table.filter(isEntry);
+    function entries(config = state) {
+      return config.mode === 'chaining' ? config.table.flat() : config.table.filter(isEntry);
     }
 
     function place(entry, config, position) {
@@ -652,7 +650,9 @@ if __name__ == "__main__":
       makeStepBar(at('Log'), state.message, state.complexity, state.tone);
     }
 
+    const reject = CSLab.createFeedback(host);
     const runner = helpers.createRunner({
+      clearError: reject.clear,
       capture: () => state,
       restore: (frame) => {
         const modeChanged = state.mode !== frame.mode;
@@ -674,16 +674,19 @@ if __name__ == "__main__":
     }
 
     function changeConfig(patch) {
-      runner.start();
+      const name = Object.keys(patch)[0];
+      const control = at(name[0].toUpperCase() + name.slice(1));
       const config = { ...state, ...patch };
       const pairs = entries();
       if (config.hash === 'mod' && pairs.some((pair) => !isIntegerKey(pair.key))) {
-        report('除留余数法需要规范整数键。请先删除非整数键，或重置为整数样例。', '输入校验', 'danger');
+        control.value = state[name];
+        reject('除留余数法需要规范整数键。请先删除非整数键，或重置为整数样例。', control);
         return;
       }
       const next = rebuild(config, pairs, false);
       if (!next) {
-        report('新策略的探测序列容纳不下当前键。请先扩容或删除部分键。', '容量校验', 'danger');
+        control.value = state[name];
+        reject('新策略的探测序列容纳不下当前键。请先扩容或删除部分键。', control);
         return;
       }
       runner.recordInstant(() => {
@@ -698,8 +701,20 @@ if __name__ == "__main__":
       report('已载入整数样例。插入 8 可演示与键 1 的哈希冲突。', '就绪');
     }
 
-    async function operate(action, key, value, token) {
-      const position = locate(key, state);
+    function preparePut(config, key, value) {
+      const position = locate(key, config);
+      if (position.found >= 0) return { error: '重复键 ' + key + '，已保留原值。' };
+      const pairs = entries(config);
+      const full = position.slot < 0;
+      const grow = config.auto && (full || (pairs.length + 1) / config.cap > threshold(config));
+      const next = grow && rebuild(config, pairs.concat({key, value}), true);
+      if (full && !next) return { error: pairs.length === config.cap ?
+        '表已满，无法插入。' : '二次探测可达槽已满，仍有不可达空槽。' };
+      return { key, value, position, next };
+    }
+
+    async function operate(action, key, value, token, plan) {
+      const position = plan.position;
       state.formula = position.formula + ' → 起始下标 [' + position.index + ']';
       state.active = { slot: position.index };
       report('计算键 ' + key + ' 的起始下标。', '哈希映射');
@@ -714,24 +729,11 @@ if __name__ == "__main__":
       const exists = position.found >= 0;
       const chainMode = state.mode === 'chaining';
       if (action === 'put') {
-        if (exists) {
-          report('重复键 ' + key + '，已保留原值。', '重复键', 'danger');
-          return false;
+        if (plan.next) {
+          reportRebuild(plan.next, '自动扩容，已插入键 ' + key);
+          return true;
         }
-        const pairs = entries();
         const pair = { key: key, value: value };
-        const full = position.slot < 0;
-        if (state.auto && (full || (pairs.length + 1) / state.cap > threshold(state))) {
-          const next = rebuild(state, pairs.concat(pair), true);
-          if (next) {
-            reportRebuild(next, '自动扩容，已插入键 ' + key);
-            return true;
-          }
-        }
-        if (full) {
-          report(pairs.length === state.cap ? '表已满，无法插入。' : '二次探测可达槽已满，仍有不可达空槽。', '请扩容或删除键', 'danger');
-          return false;
-        }
         const home = state.table[position.index];
         const collision = chainMode ? home.length > 0 : isEntry(home);
         place(pair, state, position);
@@ -741,7 +743,7 @@ if __name__ == "__main__":
       }
 
       if (!exists) {
-        report('未找到键 ' + key + '。', action === 'delete' ? '删除失败' : '查找结束', 'warn');
+        report('未找到键 ' + key + '。', '查找结束', 'warn');
         return false;
       }
       const entry = chainMode ? state.table[position.slot][position.found] : state.table[position.slot];
@@ -756,19 +758,21 @@ if __name__ == "__main__":
     }
 
     function runOperation(action) {
-      runner.start();
       const key = at('Key').value.trim();
-      const val = at('Val').valueAsNumber;
+      const val = CSLab.validator.readInteger(at('Val'));
       if (!key || Array.from(key).length > 12 || (state.hash === 'mod' && !isIntegerKey(key))) {
-        report(state.hash === 'mod' ? '请输入最多 12 个字符的规范整数键（例如 -8、0、8）。' :
-          '请输入 1 至 12 个字符的键。', '非法键', 'danger');
+        reject(state.hash === 'mod' ? '请输入最多 12 个字符的规范整数键（例如 -8、0、8）。' :
+          '请输入 1 至 12 个字符的键。', at('Key'));
         return;
       }
       if (action === 'put' && !Number.isSafeInteger(val)) {
-        report('值必须是安全整数。', '非法值', 'danger');
+        reject('值必须是安全整数。', at('Val'));
         return;
       }
-      runner.run((token) => operate(action, key, val, token));
+      const plan = action === 'put' ? preparePut(state, key, val) : { position: locate(key, state) };
+      if (plan.error) return reject(plan.error, at('Key'));
+      if (action === 'delete' && plan.position.found < 0) return reject('未找到要删除的键 ' + key + '。', at('Key'));
+      runner.run((token) => operate(action, key, val, token, plan));
     }
 
     at('Mode').onchange = (event) => changeConfig({ mode: event.target.value });
@@ -782,34 +786,41 @@ if __name__ == "__main__":
       });
     };
     at('Grow').onclick = function () {
-      runner.start();
       const next = rebuild(state, entries(), true);
       if (next) runner.recordInstant(() => reportRebuild(next, '手动扩容'));
-      else report('已到达演示容量上限 ' + state.cap + '。', '容量上限', 'warn');
+      else reject('已到达演示容量上限 ' + state.cap + '。');
     };
     at('PutBtn').onclick = () => runOperation('put');
     at('GetBtn').onclick = () => runOperation('get');
     at('DelBtn').onclick = () => runOperation('delete');
     at('ResetBtn').onclick = () => runner.recordInstant(reset);
     at('CollideBtn').onclick = function () {
+      // 先在副本上演算整次操作，后续探测失败也不能留下半次插入或新历史。
+      let draft = JSON.parse(JSON.stringify(state));
+      const plan = [];
+      function prepare(key, value) {
+        const step = preparePut(draft, key, value);
+        if (step.error) { reject(step.error); return false; }
+        plan.push(step);
+        if (step.next) draft = JSON.parse(JSON.stringify(step.next));
+        else place({ key, value }, draft, step.position);
+        return true;
+      }
+      if (!entries(draft).length && !prepare('1', 100)) return;
+      for (let round = 0; round < 3; round++) {
+        const existing = new Set(entries(draft).map(entry => entry.key));
+        const home = hashInfo(entries(draft)[0].key, draft).index;
+        let candidate;
+        for (let i = 0; i < 4096; i++) {
+          const key = draft.hash === 'mod' ? String(home + i * draft.cap) : 'key' + i;
+          if (!existing.has(key) && hashInfo(key, draft).index === home) { candidate = key; break; }
+        }
+        if (candidate === undefined) return reject('未在演示范围内找到新的冲突键。');
+        if (!prepare(candidate, 101 + round)) return;
+      }
       runner.run(async function (token) {
-        // 每次重算碰撞目标，使自动扩容后仍可演示当前容量上的冲突。
-        for (let round = 0; round < 3; round++) {
-          const anchor = entries()[0]?.key;
-          if (anchor === undefined && !(await operate('put', '1', 100, token))) return;
-          if (!runner.isAlive(token)) return;
-          const home = hashInfo(anchor ?? '1', state).index;
-          const existing = new Set(entries().map((entry) => entry.key));
-          let candidate;
-          for (let i = 0; i < 4096; i++) {
-            const key = state.hash === 'mod' ? String(home + i * state.cap) : 'key' + i;
-            if (!existing.has(key) && hashInfo(key, state).index === home) { candidate = key; break; }
-          }
-          if (candidate === undefined) {
-            report('未在演示范围内找到新的冲突键。', '键搜索上限', 'warn');
-            return;
-          }
-          if (!(await operate('put', candidate, 101 + round, token))) return;
+        for (const step of plan) {
+          if (!(await operate('put', step.key, step.value, token, step))) return;
           if (!(await runner.sleep(260, token))) return;
         }
       });

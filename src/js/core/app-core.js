@@ -158,6 +158,42 @@
     return out.join('');
   }
 
+  // 校验失败不属于演示步骤。提示和字段关联随下一次有效操作或快照恢复清除。
+  function createFeedback(host, area) {
+    if (!area) {
+      area = document.createElement('p');
+      host.prepend(area);
+    }
+    if (!area.id) area.id = 'dsError';
+    area.setAttribute('role', 'alert');
+    area.classList.remove('hidden');
+    var inputs = [];
+    function clear() {
+      area.hidden = true;
+      area.textContent = '';
+      inputs.forEach(function (item) {
+        item.control.removeAttribute('aria-invalid');
+        if (item.previous) item.control.setAttribute('aria-describedby', item.previous);
+        else item.control.removeAttribute('aria-describedby');
+      });
+      inputs = [];
+    }
+    function reject(message, ...controls) {
+      clear();
+      controls.forEach(function (control) {
+        var previous = control.getAttribute('aria-describedby');
+        inputs.push({ control: control, previous: previous });
+        control.setAttribute('aria-invalid', 'true');
+        control.setAttribute('aria-describedby', [previous, area.id].filter(Boolean).join(' '));
+      });
+      area.hidden = false;
+      area.textContent = message;
+    }
+    reject.clear = clear;
+    clear();
+    return reject;
+  }
+
   function createRunner(hooks) {
     var token = 0;
     var destroyed = false;
@@ -229,10 +265,12 @@
 
     function restoreFrame(frame) {
       if (!hooks || typeof hooks.restore !== 'function' || frame === null || frame === undefined) return;
+      hooks.clearError?.();
       hooks.restore(deepClone(frame));
     }
 
     function begin(busy) {
+      hooks?.clearError?.();
       paused = false;
       token += 1;
       running = busy;
@@ -446,7 +484,10 @@
         paused = true;
         cancelPending(false);
         if (history.length) restoreAt(0);
-        else changed();
+        else {
+          hooks?.clearError?.();
+          changed();
+        }
       },
       stepPrev: function () {
         if (destroyed || notifying || moving() || cursor <= 0) return false;
@@ -996,6 +1037,7 @@
     getTopics: getTopics,
     getTopicById: getTopicById,
     getVisualizer: getVisualizer,
+    createFeedback: createFeedback,
     createRunner: createRunner,
     escapeHtml: escapeHtml,
     highlightCode: highlightCode,
