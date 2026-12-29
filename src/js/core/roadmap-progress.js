@@ -10,19 +10,37 @@
   var listeners = new Set();
   var validStatuses = ['unstarted', 'learning', 'mastered'];
 
-  try {
-    var saved = JSON.parse(global.localStorage.getItem(key));
-    if (saved && saved.version === 1 && saved.nodes) {
-      Object.entries(saved.nodes).forEach(function (pair) {
-        if (validStatuses.includes(pair[1])) statuses.set(pair[0], pair[1]);
-      });
+  // 基线未知时记录最终意图，unstarted 也必须覆盖存储中的旧记录。
+  var pending = new Map();
+  var known = readBaseline();
+  var unsaved = !known;
+
+  function readBaseline() {
+    try {
+      var raw = global.localStorage.getItem(key);
+      if (raw === null) return true;
+      var saved = JSON.parse(raw);
+      if (saved?.version !== 1 || !saved.nodes || typeof saved.nodes !== 'object' ||
+          Array.isArray(saved.nodes) || !Object.values(saved.nodes).every(function (value) {
+            return validStatuses.includes(value);
+          })) return false;
+      statuses = new Map(Object.entries(saved.nodes));
+      pending.forEach(applyStatus);
+      return true;
+    } catch (error) {
+      return false; // 由 unsaved 持续提示，下一次写入前再读。
     }
-  } catch (error) { /* 会话内存降级 */ }
+  }
+
+  function applyStatus(status, id) {
+    if (status === 'unstarted') statuses.delete(id);
+    else statuses.set(id, status);
+  }
 
   function getStatus(id) { return statuses.get(id) || 'unstarted'; }
 
   function getSummary() {
-    var result = { total: nodes.length, mastered: 0, learning: 0, unstarted: 0, percent: 0, byStage: {} };
+    var result = { unsaved: unsaved, total: nodes.length, mastered: 0, learning: 0, unstarted: 0, percent: 0, byStage: {} };
     stages.forEach(function (stage) {
       result.byStage[stage.id] = { total: 0, mastered: 0, learning: 0 };
     });
@@ -39,15 +57,25 @@
   }
 
   function save() {
-    try {
-      global.localStorage.setItem(key, JSON.stringify({
-        version: 1, updatedAt: new Date().toISOString(), nodes: Object.fromEntries(statuses)
-      }));
-    } catch (error) { /* 会话内存降级 */ }
+    if (!known) known = readBaseline();
+    unsaved = true;
+    if (known) persist();
     var summary = getSummary();
     listeners.forEach(function (cb) {
       try { cb(summary); } catch (error) { console.error(error); }
     });
+  }
+
+  function persist() {
+    try {
+      global.localStorage.setItem(key, JSON.stringify({
+        version: 1, updatedAt: new Date().toISOString(), nodes: Object.fromEntries(statuses)
+      }));
+      pending.clear();
+      unsaved = false;
+    } catch (error) {
+      unsaved = true;
+    }
   }
 
   CSLab.roadmap = {
@@ -90,13 +118,20 @@
   CSLab.progress = {
     getStatus: getStatus,
     setStatus: function (id, status) {
-      if (!byId.has(id) || !validStatuses.includes(status) || getStatus(id) === status) return;
-      if (status === 'unstarted') statuses.delete(id);
-      else statuses.set(id, status);
+      if (!byId.has(id) || !validStatuses.includes(status)) return;
+      if (!unsaved && getStatus(id) === status) return;
+      pending.set(id, status);
+      applyStatus(status, id);
       save();
     },
     getSummary: getSummary,
-    resetAll: function () { statuses.clear(); save(); },
+    resetAll: function () {
+      // 路由已确认全量重置，即使写失败也不能再导入旧基线。
+      known = true;
+      pending.clear();
+      statuses.clear();
+      save();
+    },
     onProgressChange: function (cb) {
       if (typeof cb === 'function') listeners.add(cb);
       return function () { listeners.delete(cb); };

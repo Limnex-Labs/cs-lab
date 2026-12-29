@@ -30,9 +30,16 @@
         return;
       }
       timer = setTimeout(function () {
-        cursor += 1;
-        show();
-        schedule();
+        if (destroyed || !running) return;
+        try {
+          cursor += 1;
+          show();
+          schedule();
+        } catch (error) {
+          stop();
+          if (hooks.onError) hooks.onError(error);
+          else console.error('演示播放失败', error);
+        }
         emit();
       }, delays[speed]);
     }

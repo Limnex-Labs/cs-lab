@@ -73,6 +73,19 @@ export function check({ roadmap, topicIndex, topics }, { strict } = {}) {
   }
   for (const link of inversions) errors.push(`前置倒置 ${link}`);
 
+  const base = byId.get('S45');
+  if (index.get(base?.topicId)?.code !== 'T45' || base?.targetSubmode !== undefined) {
+    errors.push('S45 必须是 T45 的默认路线节点');
+  }
+  for (const entry of index.values()) {
+    for (const mode of entry.submodes ?? []) {
+      const resolved = roadmap.getNodesByTopic?.(entry.id, mode.key);
+      const expected = entry.code === 'T45' ? (mode.key === 'dependency' ? 'S48' : 'S45') : undefined;
+      if (resolved?.length !== 1 || resolved[0].topicId !== entry.id || !byId.has(resolved[0].nodeId) ||
+          (expected && resolved[0].nodeId !== expected)) errors.push(entry.id + '/' + mode.key + ' 未解析到唯一有效路线节点');
+    }
+  }
+
   const treeDp = byId.get('S47');
   const dependentKnapsack = byId.get('S48');
   if (!(dependentKnapsack?.order > treeDp?.order)

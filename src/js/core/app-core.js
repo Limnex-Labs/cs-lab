@@ -168,8 +168,33 @@
     var mode = state.playMode;
     var speed = state.speed;
 
+    // 历史帧只用于展示。操作起点保留为已提交模型，结束后才用最终快照替换它。
+    var committed = null;
+    var restoring = false;
+    var notifying = false;
+
+    // 等待已释放而操作尚未到达下一帧时，草稿仍由异步操作独占。
+    function moving() {
+      return restoring || (running && !pendingResolve);
+    }
+
+    function locked() {
+      return destroyed || restoring || running || cursor < history.length - 1;
+    }
+
     function changed() {
-      if (activeController === runner) notifyRunnerState();
+      // 重绘中可能同步重置，等恢复锁释放后再发布新状态。
+      if (restoring) return;
+      if (hooks?.commands) {
+        hooks.commands.forEach(function (button) { button.disabled = locked(); });
+      }
+      if (activeController !== runner || notifying) return;
+      notifying = true;
+      try {
+        notifyRunnerState();
+      } finally {
+        notifying = false;
+      }
     }
     var pendingResolve = null;
     var pendingMs = 0;
@@ -207,6 +232,53 @@
       hooks.restore(deepClone(frame));
     }
 
+    function begin(busy) {
+      paused = false;
+      token += 1;
+      running = busy;
+      cancelPending(false);
+      history = [];
+      cursor = -1;
+      return token;
+    }
+
+    function rollback(t, error) {
+      if (!runner.isAlive(t)) return;
+      var recovery = begin(true);
+      try {
+        restoreFrame(committed);
+      } catch (restoreError) {
+        // 连续渲染失败也必须释放锁，只向当前宿主报告一次。
+        error = restoreError;
+      }
+      if (!runner.isAlive(recovery)) return;
+      running = false;
+      changed();
+      if (!runner.isAlive(recovery) || activeController !== runner) return;
+      if (hooks?.onError) hooks.onError(error);
+      else console.error('操作失败，已恢复起点', error);
+    }
+
+    function restoreAt(index) {
+      var t = token;
+      restoring = true;
+      try {
+        restoreFrame(history[index]);
+      } catch (error) {
+        if (runner.isAlive(t)) {
+          restoring = false;
+          rollback(t, error);
+          return false;
+        }
+      }
+      restoring = false;
+      // 旧帧不能写回游标，但重置后的按钮仍需同步。离页后不再操作旧宿主。
+      var current = runner.isAlive(t);
+      if (current) cursor = index;
+      if (!destroyed) changed();
+      return current;
+    }
+
     function scheduleAutoResume(t) {
       clearTimers();
       if (!pendingResolve || destroyed || t !== token || paused) return;
@@ -227,14 +299,12 @@
       if (destroyed || paused || mode !== 'auto') return;
       if (cursor < history.length - 1) {
         var delay = Math.max(180, Math.round(360 * SPEED_MAP[speed]));
+        var replayToken = token;
         replayTimerId = setTimeout(function () {
           replayTimerId = null;
-          if (destroyed || paused || mode !== 'auto') return;
+          if (!runner.isAlive(replayToken) || paused || mode !== 'auto') return;
           if (cursor < history.length - 1) {
-            cursor += 1;
-            restoreFrame(history[cursor]);
-            changed();
-            scheduleReplayCatchup();
+            if (restoreAt(cursor + 1) && runner.isAlive(replayToken)) scheduleReplayCatchup();
           }
         }, delay);
       } else if (pendingResolve) {
@@ -252,15 +322,11 @@
     }
 
     var runner = {
+      isLocked: function () { return notifying || locked(); },
       start: function () {
-        paused = false;
-        token += 1;
-        running = false;
-        cancelPending(false);
-        history = [];
-        cursor = -1;
+        var t = begin(false);
         changed();
-        return token;
+        return t;
       },
       isAlive: function (t) {
         return !destroyed && t === token;
@@ -287,16 +353,22 @@
         });
       },
       run: function (asyncFn) {
-        if (destroyed) return;
+        if (destroyed || notifying || (hooks?.commands && locked())) return;
         var self = this;
-        var tok = self.start();
-        var initFrame = captureFrame();
-        if (initFrame !== null) {
-          history = [initFrame];
-          cursor = 0;
+        var tok = begin(true);
+        try {
+          committed = captureFrame();
+          if (hooks?.commands) restoreFrame(committed);
+          if (!self.isAlive(tok)) return;
+          if (committed !== null) {
+            history = [committed];
+            cursor = 0;
+          }
+          changed();
+        } catch (error) {
+          rollback(tok, error);
+          return;
         }
-        running = true;
-        changed();
 
         Promise.resolve()
           .then(function () {
@@ -305,8 +377,8 @@
           .then(
             function () {
               if (!self.isAlive(tok)) return;
-              running = false;
               var finalFrame = captureFrame();
+              if (!self.isAlive(tok)) return;
               if (finalFrame !== null) {
                 var last = history.length ? history[history.length - 1] : null;
                 if (!last || JSON.stringify(finalFrame) !== JSON.stringify(last)) {
@@ -314,35 +386,31 @@
                   cursor = history.length - 1;
                 }
               }
-              changed();
-            },
-            function (err) {
-              if (!self.isAlive(tok)) return;
+              committed = finalFrame;
               running = false;
               changed();
-              if (typeof console !== 'undefined' && console.error) {
-                console.error(err);
-              }
             }
-          );
+          ).catch(function (error) { rollback(tok, error); });
       },
       recordInstant: function (syncFn) {
-        if (destroyed) return;
-        this.start();
-        var before = captureFrame();
-        syncFn();
-        var after = captureFrame();
-        if (before !== null && after !== null) {
-          if (JSON.stringify(before) !== JSON.stringify(after)) {
-            history = [before, after];
-            cursor = 1;
-          } else {
-            history = [after];
-            cursor = 0;
+        if (destroyed || notifying || (hooks?.commands && locked())) return;
+        var tok = begin(true);
+        try {
+          var before = captureFrame();
+          committed = before;
+          syncFn();
+          if (!this.isAlive(tok)) return;
+          var after = captureFrame();
+          if (before !== null && after !== null) {
+            history = JSON.stringify(before) !== JSON.stringify(after) ? [before, after] : [after];
+            cursor = history.length - 1;
           }
+          committed = after;
+          running = false;
+          changed();
+        } catch (error) {
+          rollback(tok, error);
         }
-        running = false;
-        changed();
       },
       play: function () {
         if (destroyed) return;
@@ -372,35 +440,25 @@
       seekTo: function () { return false; },
       reset: function () {
         if (destroyed) return;
+        if (hooks?.onReset) return hooks.onReset();
         token += 1;
         running = false;
         paused = true;
         cancelPending(false);
-        if (history.length) {
-          cursor = 0;
-          restoreFrame(history[0]);
-        }
-        changed();
+        if (history.length) restoreAt(0);
+        else changed();
       },
       stepPrev: function () {
-        if (destroyed || cursor <= 0) return false;
+        if (destroyed || notifying || moving() || cursor <= 0) return false;
         if (mode === 'auto') paused = true;
         clearTimers();
-        cursor -= 1;
-        restoreFrame(history[cursor]);
-        changed();
-        return true;
+        return restoreAt(cursor - 1);
       },
       stepNext: function () {
-        if (destroyed || (cursor >= history.length - 1 && !pendingResolve)) return false;
+        if (destroyed || notifying || moving() || (cursor >= history.length - 1 && !pendingResolve)) return false;
         if (mode === 'auto') paused = true;
         clearTimers();
-        if (cursor < history.length - 1) {
-          cursor += 1;
-          restoreFrame(history[cursor]);
-          changed();
-          return true;
-        }
+        if (cursor < history.length - 1) return restoreAt(cursor + 1);
         if (pendingResolve) {
           var r = pendingResolve;
           pendingResolve = null;
@@ -423,16 +481,16 @@
       },
       getState: function () {
         var total = history.length;
-        var hasWaiting = Boolean(pendingResolve);
-        var hasHistoryForward = cursor >= 0 && cursor < total - 1;
+        var hasWaiting = !moving() && Boolean(pendingResolve);
+        var hasHistoryForward = !moving() && cursor >= 0 && cursor < total - 1;
         return {
           playMode: mode,
           speed: speed,
           canSeek: false,
-          canPrev: cursor > 0,
+          canPrev: !moving() && cursor > 0,
           canNext: hasHistoryForward || hasWaiting,
           waitingNext: mode === 'step' && (hasWaiting || hasHistoryForward),
-          running: !paused && (running || replayTimerId !== null),
+          running: mode === 'auto' && !paused && (running || replayTimerId !== null),
           cursor: cursor,
           total: total
         };
@@ -445,6 +503,9 @@
       },
       destroy: function () {
         destroyed = true;
+        committed = null;
+        history = [];
+        cursor = -1;
         token += 1;
         running = false;
         cancelPending(false);
@@ -469,6 +530,8 @@
   }
 
   function fallbackCopy(str) {
+    var focus = document.activeElement;
+    var attached = false;
     try {
       var ta = document.createElement('textarea');
       ta.value = str;
@@ -477,12 +540,15 @@
       ta.style.top = '-9999px';
       ta.style.left = '-9999px';
       document.body.appendChild(ta);
+      attached = true;
       ta.select();
       var ok = document.execCommand('copy');
-      document.body.removeChild(ta);
       return Boolean(ok);
     } catch (e) {
       return false;
+    } finally {
+      if (attached) document.body.removeChild(ta);
+      focus?.focus?.({ preventScroll: true });
     }
   }
 
@@ -677,7 +743,15 @@
     var stage = factory.createStage ? factory.createStage(stageHost, ctx) : null;
     var aux = ctx.primitives.createAuxStatePanel(host.querySelector('[data-algo-aux]'));
     var pseudo = ctx.primitives.createPseudoCodePanel(host.querySelector('[data-algo-code]'));
+    var layout = host.querySelector('.algo-layout');
+    function fail(message) {
+      player.loadTape(null);
+      layout.hidden = true;
+      status.textContent = message;
+    }
+
     var player = ctx.createTimelinePlayer({
+      onError: function (error) { fail('无法播放演示：' + error.message); },
       onFrame: function (frame) {
         if (stage) stage.render(frame.stageState);
         else if (factory.renderStage) factory.renderStage(stageHost, frame.stageState, frame, ctx);
@@ -690,14 +764,14 @@
       try {
         var tape = factory.buildFrames(deepClone(input), { submode: submode, maxSteps: 2000 });
         if (!tape || !Array.isArray(tape.frames) || !tape.frames.length) throw new Error('未生成可回放的帧');
+        layout.hidden = false;
         stageHost.hidden = false;
         pseudo.setLines(tape.pseudoCode || []);
         player.loadTape(tape);
         status.textContent = tape.truncated ? '达到步骤上限，已截断演示。' : '';
         if (player.getState().playMode === 'auto') player.play();
       } catch (error) {
-        player.pause();
-        status.textContent = '无法加载演示：' + error.message;
+        fail('无法加载演示：' + error.message);
       }
     }
 
@@ -722,6 +796,7 @@
         } else if (value && typeof value === 'object') value = JSON.stringify(value);
         control.value = value == null ? '' : value;
       });
+      updateFields();
       build(selected.input);
     }
 
@@ -747,12 +822,22 @@
 
     function onPresetChange() { applyPreset(presetSelect.value); }
 
+    function updateFields() {
+      fields.forEach(function (field) {
+        var control = fieldControls.get(field.key);
+        if (!control || !field.enabledWhen) return;
+        var when = field.enabledWhen;
+        control.disabled = fieldControls.get(when.key)?.value !== when.value;
+      });
+    }
+
     function onSubmit(event) {
       event.preventDefault();
+      updateFields();
       var input = Object.assign({}, currentPreset && currentPreset.input);
       for (var field of fields) {
         var control = fieldControls.get(field.key);
-        if (!control) continue;
+        if (!control || control.disabled) continue;
         var raw = control.value;
         var parser = ctx.validator[fieldParsers[field.type]];
         var result = { ok: true, data: raw };
@@ -770,7 +855,7 @@
             { ok: true, data: number } : { ok: false, message: '请输入范围内的有效数字。' };
         }
         if (!result.ok) {
-          status.textContent = field.label + '：' + result.message;
+          fail(field.label + '：' + result.message);
           control.focus();
           return;
         }
@@ -800,6 +885,7 @@
           control.placeholder = field.placeholder || '';
         }
         if (field.hint) control.title = field.hint;
+        if (field.type === 'graph') label.append('显式顶点 JSON 中整数端点为下标，字符串为名称（如 "1"）。');
         label.appendChild(control);
         form.appendChild(label);
         fieldControls.set(field.key, control);
@@ -814,6 +900,7 @@
     }
     presetSelect.addEventListener('change', onPresetChange);
     form.addEventListener('submit', onSubmit);
+    form.addEventListener('change', updateFields);
     setSubmode(submode);
 
     return {
@@ -822,6 +909,7 @@
       destroy: function () {
         presetSelect.removeEventListener('change', onPresetChange);
         form.removeEventListener('submit', onSubmit);
+        form.removeEventListener('change', updateFields);
         player.destroy();
         if (stage) stage.destroy();
         aux.destroy();

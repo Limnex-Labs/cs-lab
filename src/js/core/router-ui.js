@@ -459,14 +459,22 @@
     }).map(function (lang) { return codePane(lang, topic[lang]); }).join('');
 
     grid.querySelectorAll('[data-copy]').forEach(function (button) {
+      var sequence = 0;
+      var timer;
       button.addEventListener('click', function () {
         var model = topic[button.dataset.copy];
         var raw = model.templateCode || (state.code === 'primary' ? model.builtinCode : model.customCode);
+        var request = ++sequence;
+        var page = generation;
+        clearTimeout(timer);
+        copyTimers.delete(timer);
+        button.textContent = '复制中…';
+        function current() { return page === generation && request === sequence && button.isConnected; }
         CSLab.copyText(raw).then(function (copied) {
-          if (!button.isConnected) return;
+          if (!current()) return;
           button.textContent = copied ? '已复制' : '复制失败';
-          var timer = setTimeout(function () {
-            button.textContent = '复制代码';
+          timer = setTimeout(function () {
+            if (current()) button.textContent = '复制代码';
             copyTimers.delete(timer);
           }, 1400);
           copyTimers.add(timer);
@@ -536,10 +544,25 @@
     if (topic) renderCode(topic);
     var host = $('vizMountHost');
     if (host && loaded.mount) {
+      var page = generation;
+      function reportError(error) {
+        if (page !== generation || !host.isConnected) return;
+        var notice = host.querySelector('[data-operation-error]');
+        if (!notice) {
+          notice = document.createElement('p');
+          notice.dataset.operationError = '';
+          notice.setAttribute('role', 'alert');
+          host.prepend(notice);
+        }
+        notice.textContent = '操作失败，已恢复起点：' + error.message;
+      }
       activeViz = loaded.mount(host, {
         topic: topic, initialSubmode: mode, playbackBarEl: $('playbackBar'),
         primitives: CSLab.primitives, validator: CSLab.validator, createTimelinePlayer: CSLab.createTimelinePlayer,
-        createRunner: CSLab.createRunner, navigateToTopic: CSLab.navigateToTopic,
+        createRunner: function (hooks) {
+          return CSLab.createRunner(Object.assign({ onError: reportError }, hooks));
+        },
+        navigateToTopic: CSLab.navigateToTopic,
         onSubmodeChange: function (submode) { syncSubmode(entry, submode); },
         escapeHtml: esc, createSvgEl: CSLab.createSvgEl
       });
@@ -712,7 +735,18 @@
       if (event.target.id === 'timelineSeek') CSLab.seekTo(Number(event.target.value));
     });
     workspace.addEventListener('click', onWorkspaceClick);
-    CSLab.progress.onProgressChange(function () {
+    var mobile = global.matchMedia('(max-width: 960px)');
+    mobile.addEventListener('change', function () {
+      if (!mobile.matches) setDrawer(false);
+    });
+    var warning = document.createElement('span');
+    warning.setAttribute('role', 'status');
+    warning.id = 'progressWarning';
+    warning.textContent = '本次学习进度未保存，刷新后可能丢失。';
+    warning.hidden = !CSLab.progress.getSummary().unsaved;
+    document.body.appendChild(warning);
+    CSLab.progress.onProgressChange(function (summary) {
+      warning.hidden = !summary.unsaved;
       var focus = document.activeElement?.id;
       renderSidebar();
       if (state.view === 'roadmap') {

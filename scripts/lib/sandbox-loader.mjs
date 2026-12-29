@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createContext, runInContext } from 'node:vm';
@@ -100,12 +100,30 @@ function isFile(filename) {
   }
 }
 
+export function createScriptLoader(root = projectRoot) {
+  const realRoot = realpathSync(root);
+  // 所有读取共用真实目录边界。VM 只执行受信仓库代码。
+  function resolveResource(relativePath) {
+    const filename = realpathSync(path.resolve(root, relativePath));
+    const relative = path.relative(realRoot, filename);
+    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+      throw new Error('资源超出项目根目录 ' + relativePath);
+    }
+    return filename;
+  }
+  function execute(relativePath, sandbox) {
+    const filename = resolveResource(relativePath);
+    runInContext(readFileSync(filename, 'utf8'), sandbox, { filename, timeout: 5000 });
+  }
+  return { resolveResource, execute };
+}
+
 export function loadSandbox(root = projectRoot) {
+  const { resolveResource, execute } = createScriptLoader(root);
   const sandbox = createBrowserContext(root);
   const loadedScripts = [];
   const load = (relativePath) => {
-    const filename = path.resolve(root, relativePath);
-    runInContext(readFileSync(filename, 'utf8'), sandbox, { filename, timeout: 5000 });
+    execute(relativePath, sandbox);
     loadedScripts.push(relativePath);
   };
   const loadIfPresent = (relativePath) => {
@@ -236,7 +254,12 @@ export function loadSandbox(root = projectRoot) {
     });
   }
 
+  const entryHtml = isFile(path.resolve(root,'index.html')) ? readFileSync(resolveResource('index.html'), 'utf8') : '';
+  const entryScripts = ['src/js/core/app-core.js', ...coreScripts.map(f => 'src/js/core/' + f),
+    ...primitiveScripts.map(f => 'src/js/primitives/' + f), ...registryScripts.map(f => 'src/js/registry/' + f),
+    manifestPath, 'src/js/core/router-ui.js'];
   return {
+    entryHtml, entryScripts, resourceExists: file => isFile(path.resolve(root,file)) && isFile(resolveResource(file)),
     topics, guidedLessons: CSLab.guidedLessons ?? {}, guidesByPath,
     topicIndex: indexEntries.length ? indexEntries : valuesOf(CSLab.topicIndex),
     domains: valuesOf(CSLab.domains ?? CSLab.getDomains?.()),

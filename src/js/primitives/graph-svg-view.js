@@ -137,6 +137,15 @@
         });
         edges.replaceChildren.apply(edges, edgeElements);
         nodes.replaceChildren.apply(nodes, nodeElements);
+        // getBBox 不含箭头和描边。8×8 箭头绕 (8,4) 旋转的最远点小于 9，命中描边半宽为 8。
+        var bounds = svg.getBBox();
+        var padding = 18;
+        var left = Math.min(0, bounds.x - padding);
+        var top = Math.min(0, bounds.y - padding);
+        var w = Math.max(width, bounds.x + bounds.width + padding) - left;
+        var h = Math.max(height, bounds.y + bounds.height + padding) - top;
+        svg.setAttribute('viewBox', [left, top, w, h].join(' '));
+        svg.style.minWidth = w + 'px';
         if (restoreFocus) restoreFocus.focus({ preventScroll: true });
       },
       destroy: function () {

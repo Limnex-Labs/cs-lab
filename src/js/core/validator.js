@@ -123,11 +123,14 @@
     for (var i = 0; i < edgeRows.length; i += 1) {
       var edge = edgeRows[i];
       var label = '第 ' + (i + 1) + ' 条边';
-      if (edge && !Array.isArray(edge) && typeof edge === 'object') edge = [edge.u, edge.v, edge.w];
+      if (edge && !Array.isArray(edge) && typeof edge === 'object') {
+        edge = !opts.weighted && (edge.w === undefined || edge.w === 1) ? [edge.u, edge.v] : [edge.u, edge.v, edge.w];
+      }
+      if (!opts.weighted && Array.isArray(edge) && edge.length > 2) return fail(label + '为无权边，只能填写起点和终点。');
       if (!Array.isArray(edge) || edge.length < 2 || edge.length > 3) return fail(label + '格式错误，请填写起点和终点。');
       var u = nodeId(edge[0]);
       var v = nodeId(edge[1]);
-      if (u < 0 || v < 0) return fail(label + '引用了空名称或未声明的顶点。');
+      if (u < 0 || v < 0) return fail(label + '引用了空名称或未声明的顶点。显式顶点清单中的整数端点为下标，按名称请用字符串，如 "1"。');
       var w = opts.weighted ? number(edge[2]) : 1;
       if (!Number.isFinite(w)) return fail(label + '缺少有效边权。');
       if (w < 0 && !opts.allowNegative) return fail(label + '权值为负，当前模式仅支持非负权。');
@@ -174,7 +177,34 @@
     return ok(value);
   }
 
+  /**
+   * 读取数字输入框的完整整数，空框、浏览器拒绝的输入和越界值返回 NaN。
+   * @param {HTMLInputElement} control 数字输入框
+   * @param {boolean} [int32] 是否限制到有符号 32 位
+   * @returns {number} 安全整数或 NaN
+   */
+  function readInteger(control, int32) {
+    if (control.validity?.badInput) return NaN;
+    var parts = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(control.value);
+    if (!parts) return NaN;
+    var fraction = parts[3] || parts[4] || '';
+    var digits = ((parts[2] || '') + fraction).replace(/^0+/, '');
+    if (!digits) return 0;
+
+    // 按原文移动小数点，先检查非零小数位和整数上界，避免浮点舍入与下溢。
+    var end = digits.length;
+    while (digits[end - 1] === '0') end--;
+    var shift = Number(parts[5] || 0) - fraction.length + (digits.length - end);
+    var negative = parts[1] === '-';
+    var limit = int32 ? (negative ? '2147483648' : '2147483647') : '9007199254740991';
+    if (shift < 0 || end + shift > limit.length) return NaN;
+    var integer = digits.slice(0, end) + '0'.repeat(shift);
+    if (integer.length === limit.length && integer > limit) return NaN;
+    return negative ? -Number(integer) : Number(integer);
+  }
+
   CSLab.validator = {
+    readInteger: readInteger,
     parseNumberArray: parseNumberArray, parseString: parseString, parseMatrix: parseMatrix,
     parseGraph: parseGraph, parseKnapsack: parseKnapsack, parseBigInt: parseBigInt
   };

@@ -1996,7 +1996,7 @@ button, input, select {
 :where(.viz-svg) [data-state="visiting"], :where(.viz-svg) [data-state="relaxing"] { --viz-current: var(--viz-active); }
 .viz-array [data-state="compare"], .viz-array [data-state="pivot"], .viz-matrix [data-state="source"],
 .viz-svg [data-state="candidate"], .viz-svg [data-state="group-b"] { --viz-current: var(--viz-compare); }
-.viz-array [data-state="sorted"], .viz-array [data-state="found"], .viz-matrix [data-state="updated"],
+.viz-array [data-state="complete"], .viz-array [data-state="sorted"], .viz-array [data-state="found"], .viz-matrix [data-state="updated"],
 .viz-svg [data-state="visited"], .viz-svg [data-state="tree"], .viz-svg [data-state="matched"], .viz-svg [data-state="group-a"],
 .viz-svg [data-state="highlight"] { --viz-current: var(--viz-success); }
 .viz-array [data-state="danger"], .viz-svg [data-state="danger"] { --viz-current: var(--viz-danger); }
@@ -2042,11 +2042,18 @@ button, input, select {
 .viz-svg [data-state="rb-black"] circle + text { fill: var(--viz-rb-black-text); }
 .viz-tree-node { transition: transform 180ms ease; }
 .viz-edges line { stroke: var(--viz-muted); stroke-width: 1.5; }
+:has(> .viz-graph) { overflow: auto; }
+.viz-svg.viz-graph { max-height: none; }
 .viz-graph-stroke { fill: none; }
 .viz-graph-hit { fill: none; stroke: transparent; stroke-width: 16; }
 .viz-graph [role="button"] { cursor: pointer; }
 .viz-graph [role="button"]:is(:hover, :focus-visible) :is(circle, .viz-graph-stroke) { stroke-width: 3px; }
 
+#progressWarning {
+  position: fixed; bottom: 12px; right: 12px; z-index: 100;
+  padding: 8px; background: #fff3cb; color: #703b00; pointer-events: none;
+}
+.algo-layout[hidden] { display: none; }
 .algo-layout { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(220px, 1fr); gap: 12px; margin-top: 12px; min-width: 0; }
 .algo-layout > div { min-width: 0; }
 .algo-controls, .algo-controls form { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }

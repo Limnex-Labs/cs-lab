@@ -9,12 +9,13 @@
   const valueLimit = 1000000000;
 
   function record(topicId, submode, pseudoCode, options) {
-    const limit = Math.max(1, Math.min(maxSteps, Math.trunc(options.maxSteps ?? maxSteps) || 1));
+    const limit = Number.isSafeInteger(options.maxSteps) && options.maxSteps >= 0
+      ? Math.min(maxSteps, options.maxSteps) : maxSteps;
     const tape = { topicId, submode, pseudoCode, frames: [], truncated: false };
     return {
       tape,
       add(line, explanation, stageState, variables, tone = 'info') {
-        if (tape.frames.length >= limit) {
+        if (tape.frames.length > limit) {
           tape.truncated = true;
           return false;
         }
@@ -113,7 +114,7 @@
         array('前缀和 P', prefix, j => {
           if (query && (j === left || j === right + 1)) return 'found';
           if (i >= 0 && j === i + 1) return 'active';
-          return prefix[j] === null ? 'default' : 'sorted';
+          return prefix[j] === null ? 'default' : 'complete';
         }, query ? { 'P[l]': left, 'P[r + 1]': right + 1 } : {})
       ];
     }
@@ -188,9 +189,9 @@
     const vars = () => reverse ? { l, r } : { l, r, target };
     function stage(hit = false, done = false) {
       return [array(reverse ? '原地反转' : '有序数组 A', data, i => {
-        if (done && reverse) return 'sorted';
+        if (done && reverse) return 'complete';
         if (hit && (i === l || i === r)) return 'found';
-        if (i < l || i > r) return reverse ? 'sorted' : 'muted';
+        if (i < l || i > r) return reverse ? 'complete' : 'muted';
         return i === l || i === r ? 'compare' : 'default';
       }, done ? {} : { l, r })];
     }
@@ -413,7 +414,7 @@
         array('原值', values, j => j === i ? 'active' : 'default', { i }),
         array('排序副本', ordered, j => j === duplicate ? 'muted' : 'sorted'),
         array('去重后的值域', distinct, j => j === hit ? 'found' : j === mid ? 'compare' : 'default', { mid }),
-        array('压缩结果', mapped, j => j === i ? 'active' : mapped[j] === null ? 'default' : 'sorted')
+        array('压缩结果', mapped, j => j === i ? 'active' : mapped[j] === null ? 'default' : 'complete')
       ];
     }
     run.add(1, '保留输入顺序，预留每个原下标对应的排名。', stage(), { n: values.length });
@@ -662,7 +663,7 @@ if __name__ == "__main__":
       arrayField('values', '数组 A', { allowEmpty: true, hint: '求和与去重要求非递减，反转允许任意顺序' }),
       { key: 'operation', label: '对撞任务', type: 'select', submodes: ['opposite'],
         choices: [{ value: 'sum', label: '两数之和' }, { value: 'reverse', label: '原地反转' }] },
-      { ...numberField('target', '目标和', -2 * valueLimit, 2 * valueLimit, ['opposite']), hint: '仅两数之和使用' }
+      { ...numberField('target', '目标和', -2 * valueLimit, 2 * valueLimit, ['opposite']), hint: '仅两数之和使用', enabledWhen: { key: 'operation', value: 'sum' } }
     ] },
     presets: [
       preset('pair-found', '有序数组命中', { values: [-4, 1, 2, 6, 10], operation: 'sum', target: 8 }, 'opposite'),

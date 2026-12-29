@@ -125,7 +125,8 @@ int main() {
     BinaryHeap maxHeap(true);
     maxHeap.push(12);
     maxHeap.push(35);
-    assert(maxHeap.pop() == 35);
+    const int firstMax = maxHeap.pop();
+    assert(firstMax == 35);
     return 0;
 }`
       },
@@ -217,7 +218,8 @@ if __name__ == "__main__":
     max_heap = BinaryHeap(max_heap=True)
     for value in (35, 12, 7):
         max_heap.push(value)
-    assert max_heap.pop() == 35`
+    first_max = max_heap.pop()
+    assert first_max == 35`
       },
       scenarios: [
         { title: '海量数据 Top-K 问题', tag: '大数据', why: '10 亿个数里找前 100 大，只需维持容量为 100 的小顶堆，空间 O(K) 无需全排序。', example: '热搜榜前 50 名、高频关键词统计、性能慢查询 Top 10。' },
@@ -577,6 +579,8 @@ if __name__ == "__main__":
     }
 
     var runner = helpers.createRunner({
+      commands: host.querySelectorAll('#hpPushBtn, #hpPopBtn, #hpRandBtn'),
+      onReset: function () { host.querySelector('#hpResetBtn').click(); },
       capture: function () {
         return {
           heap: heap,
@@ -594,12 +598,8 @@ if __name__ == "__main__":
       }
     });
 
-    var unsubscribe = CSLab.onRunnerStateChange(function (state) {
-      var editingHistory = state.running || state.canNext;
-      pushButton.disabled = popButton.disabled = randomButton.disabled = editingHistory;
-    });
-
     pushButton.onclick = function () {
+      if (runner.isLocked()) return;
       var val = valIn.valueAsNumber;
       if (!valIn.value && !valIn.validity.badInput) val = randInt(1, 50);
       if (!Number.isInteger(val) || val < -9999 || val > 9999) {
@@ -618,7 +618,7 @@ if __name__ == "__main__":
         activeIdxs[i] = 'found';
         setLog('将新元素 ' + val + ' 先放在数组末尾下标 [' + i + ']，准备上浮 (Sift-Up)...', '步骤 1');
         render();
-        if (!(await runner.sleep(500, tok))) return;
+        if (!(await runner.sleep(500, tok)) || !runner.isAlive(tok)) return;
 
         while (i > 0) {
           var p = Math.floor((i - 1) / 2);
@@ -628,7 +628,7 @@ if __name__ == "__main__":
           if (preferred(heap[i], heap[p])) {
             setLog('子节点 [' + i + ']=' + heap[i] + higher + '父节点 [' + p + ']=' + heap[p] + '，交换上浮！', 'Sift-Up', 'warn');
             render();
-            if (!(await runner.sleep(520, tok))) return;
+            if (!(await runner.sleep(520, tok)) || !runner.isAlive(tok)) return;
             var tmp = heap[i]; heap[i] = heap[p]; heap[p] = tmp;
             i = p;
           } else {
@@ -644,6 +644,7 @@ if __name__ == "__main__":
     };
 
     popButton.onclick = function () {
+      if (runner.isLocked()) return;
       if (!heap.length) { setLog('堆为空！', '空堆', 'warn'); return; }
       runner.run(async function (tok) {
         hoverIdx = -1;
@@ -651,7 +652,7 @@ if __name__ == "__main__":
         activeIdxs = { 0: 'danger' };
         setLog('弹出堆顶' + extreme + ' ' + top + '...', '出堆');
         render();
-        if (!(await runner.sleep(450, tok))) return;
+        if (!(await runner.sleep(450, tok)) || !runner.isAlive(tok)) return;
 
         var last = heap.pop();
         if (!heap.length) {
@@ -664,7 +665,7 @@ if __name__ == "__main__":
         activeIdxs = { 0: 'warn' };
         setLog('将原末尾元素 ' + last + ' 填补到 [0] 号堆顶，开始下沉 (Sift-Down)...', '填补堆顶');
         render();
-        if (!(await runner.sleep(520, tok))) return;
+        if (!(await runner.sleep(520, tok)) || !runner.isAlive(tok)) return;
 
         var i = 0;
         var n = heap.length;
@@ -676,7 +677,7 @@ if __name__ == "__main__":
           if (preferred(heap[child], heap[i])) {
             setLog('父 [' + i + ']=' + heap[i] + lower + preferredChild + ' [' + child + ']=' + heap[child] + '，交换下沉！', 'Sift-Down', 'warn');
             render();
-            if (!(await runner.sleep(520, tok))) return;
+            if (!(await runner.sleep(520, tok)) || !runner.isAlive(tok)) return;
             var tmp = heap[i]; heap[i] = heap[child]; heap[child] = tmp;
             i = child;
           } else {
@@ -691,6 +692,7 @@ if __name__ == "__main__":
     };
 
     randomButton.onclick = function () {
+      if (runner.isLocked()) return;
       runner.recordInstant(function () {
         activeIdxs = {}; hoverIdx = -1;
         var arr = [];
@@ -715,7 +717,6 @@ if __name__ == "__main__":
     render();
     return {
       destroy: function () {
-        unsubscribe();
         runner.destroy();
         pushButton.onclick = popButton.onclick = randomButton.onclick = resetButton.onclick = null;
         host.replaceChildren();

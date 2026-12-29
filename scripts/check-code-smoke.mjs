@@ -3,8 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { codeFieldsFor, codeVariantsFor, languages, nonBlank } from './check-metadata.mjs';
-import { isMain, runCli } from './verify-all.mjs';
+import { codeFieldsFor, codeVariantsFor, languages, nonBlank, registrationErrors } from './check-metadata.mjs';
+import { concurrencyLimit, isMain, runCli } from './verify-all.mjs';
 
 const runFile = promisify(execFile);
 const compileFlags = ['-std=c++17', '-finput-charset=UTF-8', '-Wall', '-Wextra', '-Werror=return-type', '-O1'];
@@ -88,9 +88,17 @@ async function checkSnippet(snippet, base, directory) {
   return [];
 }
 
-export async function check({ topics }, { topic, concurrency = 4 } = {}) {
-  const errors = [];
+export async function check(data, { topic, concurrency, strict } = {}) {
+  try {
+    concurrency = concurrencyLimit(concurrency);
+  } catch (error) {
+    return { summary: '并发参数错误', errors: [error.message] };
+  }
+  const { topics } = data;
+  const errors = strict ? registrationErrors(data, topic) : [];
+  if (errors.length) return { summary: '示例注册不完整', errors };
   const snippets = collectSnippets(topics, topic, errors);
+  if (strict && !snippets.length) errors.push((topic || '全部专题') + ' 缺少 smoke 示例片段');
   const failures = [];
   if (snippets.length) {
     const tempBase = path.resolve(tmpdir());

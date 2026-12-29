@@ -103,7 +103,7 @@
       try { document.head.appendChild(script); }
       catch (error) { finish(error); }
     }).catch(function (error) {
-      guides.delete(path);
+      if (guides.get(path) === promise) guides.delete(path);
       throw error;
     });
     guides.set(path, promise);
@@ -118,14 +118,20 @@
     var bundle = bundles.get(index.bundleId);
     function registered() {
       var topic = CSLab.getTopicById(index.id);
-      return topic && { status: 'ready', index: index, topic: topic, mount: CSLab.getVisualizer(index.id) };
+      var mount = CSLab.getVisualizer(index.id);
+      return topic && typeof mount === 'function' && { status: 'ready', index: index, topic: topic, mount: mount };
     }
 
     function withGuide(ready) {
       if (ready.topic.lesson || !bundle?.manifest.guidePath) return Promise.resolve(ready);
-      return ensureGuide(bundle.manifest.guidePath, index.bundleId).then(function () {
+      var path = bundle.manifest.guidePath;
+      var request = ensureGuide(path, index.bundleId);
+      return request.then(function () {
         ready.guide = CSLab.guidedLessons?.[index.id];
-        if (!ready.guide) ready.guideError = '这个专题的讲解条目缺失。';
+        if (!ready.guide) {
+          ready.guideError = '这个专题的讲解条目缺失。';
+          if (guides.get(path) === request) guides.delete(path);
+        }
         return ready;
       }, function () {
         ready.guideError = '讲解文件暂未加载，下面的实验和代码仍可使用。';
@@ -140,7 +146,7 @@
       var ready = registered();
       if (ready) return withGuide(ready);
       if (deferred) return pending;
-      var error = bundleError('TOPIC_NOT_REGISTERED', index.bundleId, '加载包未注册专题 ' + index.id);
+      var error = bundleError('TOPIC_NOT_REGISTERED', index.bundleId, '加载包未完整注册专题详情或演示 ' + index.id);
       bundle.state = 'error';
       bundle.error = error;
       throw error;

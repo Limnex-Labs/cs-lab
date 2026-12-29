@@ -158,7 +158,7 @@ if __name__ == "__main__":
       },
       cpp: {
         noStdlibNotice: 'C++ STL 没有直接可用的字典树封装。',
-        underlyingHeaders: ['<cassert>', '<algorithm>', '<unordered_map>', '<string>', '<vector>'],
+        underlyingHeaders: ['<cassert>', '<algorithm>', '<unordered_map>', '<string>', '<vector>', '<memory>'],
         templateCode:
 `#include <cassert>
 #include <algorithm>
@@ -166,38 +166,40 @@ if __name__ == "__main__":
 #include <string>
 #include <vector>
 
+#include <memory>
+
 class UnicodeTrie {
     struct Node {
-        std::unordered_map<char, Node*> children;
+        std::unordered_map<char, std::unique_ptr<Node>> children;
         bool isEnd = false;
     };
-    Node* root_ = new Node();
+    Node root_;
 
-    void dfs(Node* cur, std::string& path, std::vector<std::string>& out) const {
+    void dfs(const Node* cur, std::string& path, std::vector<std::string>& out) const {
         if (cur->isEnd) out.push_back(path);
         for (auto& kv : cur->children) {
             path.push_back(kv.first);
-            dfs(kv.second, path, out);
+            dfs(kv.second.get(), path, out);
             path.pop_back();
         }
     }
 
 public:
     void insert(const std::string& w) {
-        Node* cur = root_;
+        Node* cur = &root_;
         for (char c : w) {
-            if (!cur->children.count(c)) cur->children[c] = new Node();
-            cur = cur->children[c];
+            if (!cur->children.count(c)) cur->children[c] = std::make_unique<Node>();
+            cur = cur->children[c].get();
         }
         cur->isEnd = true;
     }
 
     std::vector<std::string> suggest(const std::string& prefix) const {
-        Node* cur = root_;
+        const Node* cur = &root_;
         for (char c : prefix) {
             auto it = cur->children.find(c);
             if (it == cur->children.end()) return {};
-            cur = it->second;
+            cur = it->second.get();
         }
         std::vector<std::string> out;
         std::string path = prefix;
@@ -309,8 +311,9 @@ if __name__ == "__main__":
       parent = [];
       rank = [];
       for (var i = 0; i < N; i++) { parent.push(i); rank.push(0); }
-      parent[1] = 0; rank[0] = 1;
-      parent[2] = 1; rank[0] = 2;
+      parent[3] = 0; rank[0] = 1;
+      parent[2] = 1; rank[1] = 1;
+      parent[1] = 0; rank[0] = 2;
       parent[5] = 4; rank[4] = 1;
       nodeStates = {};
     }
@@ -738,6 +741,8 @@ if __name__ == "__main__":
     }
 
     var runner = helpers.createRunner({
+      commands: host.querySelectorAll('#trInsBtn, #trSearchBtn, #trPrefixBtn'),
+      onReset: function () { host.querySelector('#trResetBtn').click(); },
       capture: function () {
         return {
           nextNodeId: nextNodeId,
@@ -758,12 +763,15 @@ if __name__ == "__main__":
     });
 
     function normalizeWord(raw) {
-      return String(raw || '').toLowerCase().replace(/[^a-z]/g, '');
+      if (/^[a-zA-Z]+$/.test(raw)) return raw.toLowerCase();
+      setLog('请输入纯英文字母单词！', '输入无效', 'danger');
+      return '';
     }
 
     host.querySelector('#trInsBtn').addEventListener('click', function () {
+      if (runner.isLocked()) return;
       var word = normalizeWord(wordIn.value);
-      if (!word) { setLog('请输入纯英文字母单词！', '输入无效', 'danger'); return; }
+      if (!word) return;
       runner.run(async function (tok) {
         activePathIds = {}; activePathIds[root.id] = 'active';
         matchedWords = [];
@@ -779,7 +787,10 @@ if __name__ == "__main__":
           activePathIds[cur.id] = created ? 'warn' : 'active';
           setLog((created ? '新建' : '复用已有公共') + '字符节点 "' + ch + '"...', '插入 ' + (i + 1) + '/' + word.length);
           render();
-          if (!(await runner.sleep(360, tok))) return;
+          if (!(await runner.sleep(360, tok)) || !runner.isAlive(tok)) return;
+          cur = word.slice(0, i + 1).split('').reduce(function (node, letter) {
+            return node.children[letter];
+          }, root);
         }
         cur.isEnd = true;
         activePathIds[cur.id] = 'found';
@@ -790,6 +801,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#trSearchBtn').addEventListener('click', function () {
+      if (runner.isLocked()) return;
       var word = normalizeWord(wordIn.value);
       if (!word) return;
       runner.run(async function (tok) {
@@ -807,7 +819,7 @@ if __name__ == "__main__":
           activePathIds[cur.id] = 'active';
           setLog('沿字符边 "' + ch + '" 向下匹配...', '步骤 ' + (i + 1) + '/' + word.length);
           render();
-          if (!(await runner.sleep(340, tok))) return;
+          if (!(await runner.sleep(340, tok)) || !runner.isAlive(tok)) return;
         }
         if (cur.isEnd) {
           activePathIds[cur.id] = 'found';
@@ -822,6 +834,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#trPrefixBtn').addEventListener('click', function () {
+      if (runner.isLocked()) return;
       var prefix = normalizeWord(wordIn.value);
       if (!prefix) return;
       runner.run(async function (tok) {
@@ -839,7 +852,7 @@ if __name__ == "__main__":
           activePathIds[cur.id] = 'active';
           setLog('沿字符边 "' + ch + '" 定位前缀路径...', '前缀 ' + (i + 1) + '/' + prefix.length);
           render();
-          if (!(await runner.sleep(340, tok))) return;
+          if (!(await runner.sleep(340, tok)) || !runner.isAlive(tok)) return;
         }
 
         var cands = [];

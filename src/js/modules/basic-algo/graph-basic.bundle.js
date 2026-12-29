@@ -35,7 +35,8 @@
         '调用栈为空，遍历结束'
       ]
     };
-    const limit = Math.max(1, Math.min(maxSteps, Math.trunc(options.maxSteps ?? maxSteps) || 1));
+    const limit = Number.isSafeInteger(options.maxSteps) && options.maxSteps >= 0
+      ? Math.min(maxSteps, options.maxSteps) : maxSteps;
     const adjacency = nodes.map(() => []);
     edges.forEach(({ u, v }, edge) => {
       adjacency[u].push({ to: v, edge });
@@ -59,7 +60,7 @@
     const logs = [];
 
     function add(line, explanation, active = -1, edge = -1, tone = 'info') {
-      if (tape.frames.length >= limit) {
+      if (tape.frames.length > limit) {
         tape.truncated = true;
         return false;
       }
@@ -430,7 +431,8 @@ if __name__ == "__main__":
     const { nodes, edges } = graph;
     const { directed, weighted, submode, pseudoCode } = settings;
     const tape = { topicId: id, submode, frames: [], pseudoCode, truncated: false };
-    const limit = Number.isSafeInteger(options.maxSteps) ? Math.max(1, Math.min(maxSteps, options.maxSteps)) : maxSteps;
+    const limit = Number.isSafeInteger(options.maxSteps) && options.maxSteps >= 0
+      ? Math.min(maxSteps, options.maxSteps) : maxSteps;
     const positions = nodes.map((label, i) => {
       const angle = 2 * Math.PI * i / nodes.length - Math.PI / 2;
       return {
@@ -441,7 +443,7 @@ if __name__ == "__main__":
     });
     const logs = [];
     function emit(line, explanation, state = {}) {
-      if (tape.frames.length >= limit) throw graphStepLimit;
+      if (tape.frames.length > limit) throw graphStepLimit;
       const { active = [], visited, visiting, danger, badges, treeEdges, edgeStates,
         tone = 'info', matrix, ...aux } = state;
       const snapshot = {

@@ -41,6 +41,16 @@ test('队列的循环模式缺失 C++ 实现时报告具体模式和语言', () 
   assert.ok(errors.some(error => error.includes('queue/circular.cpp') && error.includes('customCode')));
 });
 
+function optimized(id, code) {
+  const condition = id === 'stack'
+    ? '(first, second) == (20, 10) and stack.peek() == 30'
+    : 'first == "A" and remaining == ["B", "C", "D"] and single_node and after_refill == "E" and queue.front is queue.rear is None';
+  execFileSync('python', ['-I', '-X', 'utf8', '-O', '-'], {
+    input: code + '\nif not (' + condition + '): raise RuntimeError("链式操作结果不符")\n',
+    timeout: 3000, windowsHide: true, stdio: 'pipe',
+  });
+}
+
 for (const id of ['stack', 'queue']) {
   test(`${id} 缺失索引声明的链式实现时不能回退到默认代码`, () => {
     const data = loadSandbox();
@@ -60,9 +70,11 @@ for (const id of ['stack', 'queue']) {
 
   test(`${id} 链式示例关闭断言后仍执行出栈或出队`, () => {
     const topic = loadSandbox().topics.find(entry => entry.id === id);
-    execFileSync('python', ['-I', '-X', 'utf8', '-O', '-'], {
-      input: topic.submodeDetails.linked.python.customCode, timeout: 3000, windowsHide: true,
-    });
+    const code = topic.submodeDetails.linked.python.customCode;
+    optimized(id, code);
+    const withoutMain = code.split('if __name__')[0];
+    assert.notEqual(withoutMain, code);
+    assert.throws(() => optimized(id, withoutMain), /NameError/);
   });
 }
 
