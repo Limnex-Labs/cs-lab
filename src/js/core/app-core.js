@@ -158,6 +158,42 @@
     return out.join('');
   }
 
+  // 校验失败不属于演示步骤。提示和字段关联随下一次有效操作或快照恢复清除。
+  function createFeedback(host, area) {
+    if (!area) {
+      area = document.createElement('p');
+      host.prepend(area);
+    }
+    if (!area.id) area.id = 'dsError';
+    area.setAttribute('role', 'alert');
+    area.classList.remove('hidden');
+    var inputs = [];
+    function clear() {
+      area.hidden = true;
+      area.textContent = '';
+      inputs.forEach(function (item) {
+        item.control.removeAttribute('aria-invalid');
+        if (item.previous) item.control.setAttribute('aria-describedby', item.previous);
+        else item.control.removeAttribute('aria-describedby');
+      });
+      inputs = [];
+    }
+    function reject(message, ...controls) {
+      clear();
+      controls.forEach(function (control) {
+        var previous = control.getAttribute('aria-describedby');
+        inputs.push({ control: control, previous: previous });
+        control.setAttribute('aria-invalid', 'true');
+        control.setAttribute('aria-describedby', [previous, area.id].filter(Boolean).join(' '));
+      });
+      area.hidden = false;
+      area.textContent = message;
+    }
+    reject.clear = clear;
+    clear();
+    return reject;
+  }
+
   function createRunner(hooks) {
     var token = 0;
     var destroyed = false;
@@ -229,10 +265,12 @@
 
     function restoreFrame(frame) {
       if (!hooks || typeof hooks.restore !== 'function' || frame === null || frame === undefined) return;
+      hooks.clearError?.();
       hooks.restore(deepClone(frame));
     }
 
     function begin(busy) {
+      hooks?.clearError?.();
       paused = false;
       token += 1;
       running = busy;
@@ -446,7 +484,10 @@
         paused = true;
         cancelPending(false);
         if (history.length) restoreAt(0);
-        else changed();
+        else {
+          hooks?.clearError?.();
+          changed();
+        }
       },
       stepPrev: function () {
         if (destroyed || notifying || moving() || cursor <= 0) return false;
@@ -710,8 +751,61 @@
     return el;
   }
 
+  // 每次从同一带的相邻快照取值，不依赖播放方向或上一次访问的页面。
+  function explainTape(id, input, tape) {
+    if (!tape || !Array.isArray(tape.frames)) return tape;
+    var frames = tape.frames, counts = new Map();
+    frames.forEach(function (frame, i) {
+      var last = i === frames.length - 1;
+      var line = frame.activePseudoLines[0];
+      frame.occurrence = (counts.get(line) || 0) + 1;
+      counts.set(line, frame.occurrence);
+      var aux = frame.auxState || {};
+      var before = frames[i - 1]?.auxState || {};
+      var previous = new Map((before.variables || []).map(function (v) { return [v.name, v.value]; }));
+      var changes = [], fixed = [];
+      (aux.variables || []).forEach(function (v) {
+        var old = previous.get(v.name);
+        if (previous.has(v.name) && old !== v.value) changes.push(v.name + ' 从 ' + old + ' 变为 ' + v.value);
+        else if (v.highlight || !i || last) fixed.push(v.name + '=' + v.value);
+      });
+      if (aux.stack?.length) changes.unshift('栈顶为 ' + aux.stack.at(-1));
+      var action = frame.explanation;
+      if (id === 'dijkstra' && line === 5) {
+        var graph = frame.stageState;
+        var edge = graph.edges.find(function (e) { return e.state === 'rejected'; });
+        if (edge) {
+          var u = graph.nodes[Number(edge.u)].label, v = graph.nodes[Number(edge.v)].label;
+          action = '跳过 ' + u + '→' + v + '。' + v + ' 已定型，非负边无法再缩短它，无需松弛。距离保持 ' +
+            graph.nodes.map(function (node) { return node.label + '=' + previous.get('dist[' + node.label + ']'); }).join('、') + '。';
+        }
+      }
+      if (id === 'dp-basics' && aux.stack?.length) {
+        var top = aux.stack.at(-1);
+        var k = Number(top.slice(2, -1));
+        if (line === 2) action += k > 1 ? '要先求 ' + top[0] + '(' + (k - 1) + ') 和 ' + top[0] + '(' + (k - 2) + ') 才能相加。' : '已到基例，无需再拆分。';
+        if (line === 5) action += '缓存下标 ' + k + ' 已有值 ' + frame.stageState.table.cells[0][k].text + '，免去重复递归。';
+      }
+      var facts = changes.concat(fixed).join('，');
+      var rule = tape.pseudoCode[line - 1];
+      var next = last ? '停止条件 · ' + rule : '接下来 · ' + tape.pseudoCode[frames[i + 1].activePseudoLines[0] - 1];
+      if (last && tape.truncated) {
+        frame.explanation = '步数已达上限，演示截断，尚未完成。';
+        frame.detail = '仅保留当前状态，不能用作最终答案。';
+        return;
+      }
+      frame.explanation = action + (facts ? ' ' + facts + '。' : ' 依据 · ' + rule + '。');
+      frame.detail = (i ? '判断依据 · ' + rule : '初始输入 ' + JSON.stringify(input) + '。目标 · ' + tape.pseudoCode.at(-1)) + '。' + next + '。';
+    });
+    return tape;
+  }
+
   function registerAlgoVisualizer(topicId, factory) {
     if (!topicId || !factory || typeof factory.buildFrames !== 'function') return;
+    var build = factory.buildFrames;
+    factory.buildFrames = function (input, options) {
+      return explainTape(topicId, input, build.call(factory, input, options));
+    };
     algoVisualizers.set(topicId, factory);
     api.registerVisualizer(topicId, function (host, ctx) {
       return mountAlgoVisualizer(host, ctx, factory);
@@ -745,14 +839,23 @@
     var pseudo = ctx.primitives.createPseudoCodePanel(host.querySelector('[data-algo-code]'));
     var layout = host.querySelector('.algo-layout');
     function fail(message) {
-      player.loadTape(null);
+      if (host.dataset) { delete host.dataset.reason; delete host.dataset.line; }
       layout.hidden = true;
+      player.loadTape(null);
+      pseudo.setLines([]);
+      pseudo.highlight([], '');
+      var parameters = form.closest?.('details');
+      if (parameters) parameters.open = true;
       status.textContent = message;
     }
 
     var player = ctx.createTimelinePlayer({
       onError: function (error) { fail('无法播放演示：' + error.message); },
       onFrame: function (frame) {
+        if (host.dataset) {
+          host.dataset.reason = frame.detail || '';
+          host.dataset.line = frame.activePseudoLines.join(',');
+        }
         if (stage) stage.render(frame.stageState);
         else if (factory.renderStage) factory.renderStage(stageHost, frame.stageState, frame, ctx);
         aux.render(frame.auxState || {});
@@ -767,6 +870,7 @@
         layout.hidden = false;
         stageHost.hidden = false;
         pseudo.setLines(tape.pseudoCode || []);
+        if (host.dataset) host.dataset.operation = input.operation || '';
         player.loadTape(tape);
         status.textContent = tape.truncated ? '达到步骤上限，已截断演示。' : '';
         if (player.getState().playMode === 'auto') player.play();
@@ -838,6 +942,7 @@
       for (var field of fields) {
         var control = fieldControls.get(field.key);
         if (!control || control.disabled) continue;
+        control.removeAttribute('aria-invalid');
         var raw = control.value;
         var parser = ctx.validator[fieldParsers[field.type]];
         var result = { ok: true, data: raw };
@@ -856,6 +961,7 @@
         }
         if (!result.ok) {
           fail(field.label + '：' + result.message);
+          control.setAttribute('aria-invalid', 'true');
           control.focus();
           return;
         }
@@ -884,6 +990,8 @@
         } else {
           control.placeholder = field.placeholder || '';
         }
+        status.id = 'inputStatus';
+        control.setAttribute('aria-describedby', status.id);
         if (field.hint) control.title = field.hint;
         if (field.type === 'graph') label.append('显式顶点 JSON 中整数端点为下标，字符串为名称（如 "1"）。');
         label.appendChild(control);
@@ -929,6 +1037,7 @@
     getTopics: getTopics,
     getTopicById: getTopicById,
     getVisualizer: getVisualizer,
+    createFeedback: createFeedback,
     createRunner: createRunner,
     escapeHtml: escapeHtml,
     highlightCode: highlightCode,

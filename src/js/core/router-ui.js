@@ -12,7 +12,7 @@
     category: 'all', lang: 'both', code: 'primary'
   };
   var workspace;
-  var activeViz;
+  var activeViz, logObserver;
   var renderedDetail;
   var routeHash;
   var generation = 0;
@@ -75,6 +75,7 @@
   }
 
   function destroyVisualizer() {
+    if (logObserver) { logObserver.disconnect(); logObserver = null; }
     if (activeViz) {
       var handle = activeViz;
       activeViz = null;
@@ -86,19 +87,60 @@
     copyTimers.clear();
   }
 
+  var collapsed = new Set();
+  var sidebarHidden = false;
+  var reading = 'lesson';
+  var packages = {
+    'basic-ds-linear': '线性结构', 'basic-ds-str-hash': '字符串与哈希', 'basic-ds-tree-graph': '树与图',
+    'basic-algo-foundations': '算法基础', 'basic-algo-sorting': '排序', 'basic-algo-linear-tech': '线性技巧',
+    'basic-algo-graph': '图算法', 'adv-ds-heap-mono': '堆与单调结构', 'adv-ds-dsu-trie': '并查集与字典树',
+    'adv-ds-range-tree': '区间结构', 'adv-ds-balanced-bst': '平衡树', 'adv-algo-dp-core': '动态规划',
+    'adv-algo-dp-complex': '复杂动态规划', 'adv-algo-str-graph': '字符串与图进阶'
+  };
+
+  function narrow() { return global.matchMedia('(max-width: 960px)').matches; }
+
   function setDrawer(open) {
-    $('sidebar').classList.toggle('open', open);
+    var mobile = narrow();
+    open = mobile && open;
+    var sidebar = $('sidebar');
+    sidebar.classList.toggle('open', open);
+    sidebar.hidden = !mobile && sidebarHidden;
+    sidebar.inert = mobile && !open;
+    if (open) {
+      sidebar.setAttribute('role', 'dialog');
+      sidebar.setAttribute('aria-modal', 'true');
+    } else {
+      sidebar.removeAttribute('role');
+      sidebar.removeAttribute('aria-modal');
+    }
+    workspace.inert = open;
+    document.querySelector('.topbar').inert = open;
+    document.body.classList.toggle('modal', open);
+    document.body.classList.toggle('expanded-workspace', sidebar.hidden);
     $('sidebarBackdrop').classList.toggle('open', open);
-    $('sidebarToggleBtn').setAttribute('aria-expanded', String(open));
+    $('sidebarToggleBtn').setAttribute('aria-expanded', String(mobile ? open : !sidebarHidden));
+  }
+
+  function moveTools() {
+    $(narrow() ? 'mobileTools' : 'desktopTools').append($('navTools'));
+    setDrawer(false);
+  }
+
+  function cancelDrawer() {
+    setDrawer(false);
+    $('sidebarToggleBtn').focus();
   }
 
   function renderTopbar() {
-    $('domainTabs').innerHTML = domains().map(function (domain) {
-      return '<a class="domain-tab' + (domain.id === state.domainId ? ' active' : '') + '" href="' +
-        overviewHash(domain.id) + '"' + (domain.id === state.domainId ? ' aria-current="true"' : '') + '>' +
-        esc(domain.name) + '</a>';
-    }).join('') + '<a class="domain-tab' + (state.view === 'roadmap' ? ' active' : '') +
-      '" href="#roadmap"' + (state.view === 'roadmap' ? ' aria-current="page"' : '') + '>学习路线</a>';
+    $('domainTabs').innerHTML = '<select class="select-sm" aria-label="前往领域总览"><option value="#overview">全部领域</option>' +
+      domains().map(function (domain) {
+        return '<option value="' + overviewHash(domain.id) + '"' +
+          (domain.id === state.domainId ? ' selected' : '') + '>' + esc(domain.name) + '</option>';
+      }).join('') + '<option value="#roadmap"' + (state.view === 'roadmap' ? ' selected' : '') + '>学习路线</option></select>';
+    $('bundlePicker').innerHTML = '<option value="">定位专题包</option>' + Object.entries(packages).map(function (item) {
+      return '<option value="' + item[0] + '">' + esc(item[1]) + '</option>';
+    }).join('');
   }
 
   function effectiveMode(entry) { return state.submode || entry.submodes?.[0]?.key || null; }
@@ -152,27 +194,36 @@
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     });
-    $('clearSearchBtn').classList.toggle('hidden', !state.searchQuery);
     $('topicSearch').value = state.searchQuery;
     $('sidebarDifficulty').value = state.difficulty;
     $('sidebarProgress').value = state.progress;
     $('overviewNavBtn').classList.toggle('active', state.view === 'overview' && !state.domainId);
 
+    var filtering = Boolean(state.searchQuery || state.difficulty !== 'all' || state.progress !== 'all');
+    $('clearSearchBtn').classList.toggle('hidden', !filtering);
+    function group(key, title, content) {
+      if (!content) return '';
+      var expanded = filtering || !collapsed.has(key);
+      return '<section class="nav-section"><button type="button" data-group="' + esc(key) +
+        '" aria-controls="nav-' + esc(key) + '" aria-expanded="' + expanded + '">' + esc(title) +
+        '</button><div id="nav-' + esc(key) + '"' + (expanded ? '' : ' hidden') + '>' + content + '</div></section>';
+    }
     var sections = state.sidebarView === 'roadmap' ? CSLab.roadmap.getStages().map(function (stage) {
       var links = allNodes.filter(function (node) {
         return node.stageId === stage.id && matchesNode(node, CSLab.getTopicIndexEntry(node.topicId));
       }).map(function (node) {
         return navLink(nodeHash(node), node.title, node.nodeId, selected?.nodeId === node.nodeId);
       });
-      return { title: stage.title, links: links };
+      return group(stage.id, stage.title, links.join(''));
     }) : domains().map(function (domain) {
-      var links = entries.filter(function (entry) { return entry.domainId === domain.id && matchesTopic(entry); })
-        .map(function (entry) { return navLink(topicHash(entry.id), entry.name, entry.code, entry.id === state.topicId); });
-      return { title: domain.name, links: links };
+      var topics = entries.filter(function (entry) { return entry.domainId === domain.id && matchesTopic(entry); });
+      return group(domain.id, domain.name, Array.from(new Set(topics.map(function (t) { return t.bundleId; }))).map(function (id) {
+        return group(id, packages[id], topics.filter(function (t) { return t.bundleId === id; }).map(function (t) {
+          return navLink(topicHash(t.id), t.name, t.code, t.id === state.topicId);
+        }).join(''));
+      }).join(''));
     });
-    nav.innerHTML = sections.filter(function (section) { return section.links.length; }).map(function (section) {
-      return '<section class="nav-section"><h2>' + esc(section.title) + '</h2>' + section.links.join('') + '</section>';
-    }).join('') || '<p class="sidebar-empty">没有符合筛选条件的条目。</p>';
+    nav.innerHTML = sections.join('') || '<p class="sidebar-empty">没有匹配条目，请清除筛选。</p>';
     nav.scrollTop = previousScroll;
   }
 
@@ -315,8 +366,8 @@
       '<span aria-hidden="true">/</span><a href="' + overviewHash(entry.domainId) + '">' + esc(domain?.name) +
       '</a><span aria-hidden="true">/</span><span aria-current="page">' + esc(entry.name) + '</span></nav>' +
       statusSelect(node, 'topicProgress') + '</div>' + (missing.length ?
-        '<aside class="prereq-notice" aria-label="前置提醒"><strong>建议先掌握</strong><div class="prereq-list">' +
-        prereqLinks(missing.map(function (prereq) { return prereq.nodeId; })) + '</div></aside>' : '') +
+        '<details class="prereq-notice"><summary>建议先掌握</summary><div class="prereq-list">' +
+        prereqLinks(missing.map(function (prereq) { return prereq.nodeId; })) + '</div></details>' : '') +
       (entry.submodes?.length ? '<nav class="topic-modes" aria-label="专题子模式">' +
         entry.submodes.map(function (item) {
           return '<a class="seg-btn' + (mode === item.key ? ' active' : '') + '" data-mode-link="' + esc(item.key) +
@@ -390,12 +441,17 @@
   function syncPlayback(snapshot) {
     var bar = $('playbackBar');
     if (!bar) return;
+    nameScrollers($('vizMountHost'));
     var snap = snapshot || CSLab.getRunnerState();
     bar.querySelectorAll('[data-play-mode], [data-speed]').forEach(function (button) {
       var pressed = button.dataset.playMode === snap.playMode || button.dataset.speed === snap.speed;
       button.classList.toggle('active', pressed);
       button.setAttribute('aria-pressed', String(pressed));
     });
+    var message = workspace.querySelector('[data-algo-code] .viz-explanation,[data-tree-pseudo] .viz-explanation,#vizMountHost .viz-step-log:not(.hidden):not([role="alert"])');
+    var current = $('currentStep');
+    if (current) current.textContent = workspace.querySelector('.algo-layout[hidden]') ? '' : message?.textContent || '';
+    markSource();
     var stepping = snap.playMode === 'step';
     $('autoSpeedGroup').classList.toggle('hidden', stepping);
     $('stepCtrlGroup').classList.toggle('hidden', !stepping);
@@ -414,6 +470,54 @@
     $('timelinePlay').textContent = snap.running ? '暂停' : '播放';
     $('timelinePlay').disabled = stepping || (snap.canSeek ? snap.total <= 1 : !snap.canNext && !snap.running);
     $('timelineReset').disabled = !snap.total;
+  }
+
+  var activeStudy, loadedLesson;
+  function markSource() {
+    var grid = $('codeGridHost');
+    if (!grid) return;
+    var step = $('vizMountHost');
+    var message = $('currentStep')?.textContent || '';
+    var mode = state.submode || Object.keys(activeStudy?.modes || {})[0];
+    var route = activeStudy?.modes?.[mode];
+    workspace.querySelectorAll('[data-proof]').forEach(function (el) { el.classList.toggle('active-proof', el.dataset.proof === mode); });
+    var detail = $('stepDetail');
+    if (detail) {
+      detail.hidden = !message || !step?.dataset.reason;
+      detail.lastElementChild.textContent = detail.hidden ? '' : step.dataset.reason;
+    }
+    grid.querySelectorAll('[data-source]').forEach(function (box) {
+      var note = box.querySelector('.source-link');
+      var line = step?.dataset.line;
+      var action = line ? step.dataset.operation : step?.querySelector('[data-action]')?.dataset.action;
+      var variant = route?.actions?.[action];
+      var source = variant || route;
+      var ref = source?.anchors[box.dataset.source];
+      var matches = line ? route?.trigger === line :
+        route?.actions ? Boolean(variant || action === route.trigger) : message.includes(route?.trigger);
+      var hit = Boolean(message && ref && matches);
+      box.querySelectorAll('.current-line').forEach(function (el) { el.classList.remove('current-line'); });
+      if (!ref) { note.textContent = route?.difference || ''; return; }
+      var i = Array.from(box.querySelectorAll('.source-line')).findIndex(function (el) { return el.textContent === ref; });
+      if (hit && i >= 0) box.querySelectorAll('.source-line')[i].classList.add('current-line');
+      var kind = box.dataset.source.endsWith('builtinCode') ? '公开用法，库内步骤不可见' : '原理实现';
+      note.textContent = (hit ? '当前对应' : '画面分步与示例粒度不同，供对照') + ' · ' + source.meaning +
+        '（' + kind + (i >= 0 ? '，第 ' + (i + 1) + ' 行' : '') + '）';
+    });
+  }
+
+  function studyCard(study) {
+    if (!study) return '';
+    return '<h3>从生活到模型</h3><p>' + esc(study.analogy) + '。</p><p>类比的边界 · ' + esc(study.limit) +
+      '。</p><h3>模式推演</h3>' + Object.entries(study.modes).map(function (pair) {
+        var mode = pair[0], m = pair[1];
+        return '<article class="proof" data-proof="' + esc(mode) + '"><h4>' + esc(mode === 'default' ? '本例' : mode) +
+          '</h4><p>' + esc(m.cost) + '</p><ol>' + [m.start,m.turn,m.result].map(function (s) {
+            return '<li>' + esc(s) + '</li>';
+          }).join('') + '</ol></article>';
+      }).join('') + '<h3>反例辨析</h3><ul>' + study.mistakes.map(function (s) {
+        return '<li>' + esc(s) + '</li>';
+      }).join('') + '</ul><details class="micro-tip"><summary>' + esc(study.question) + '</summary><p>' + esc(study.reason) + '</p></details>';
   }
 
   function codePane(lang, model) {
@@ -436,8 +540,11 @@
     var code = template && !primary ?
       (ecosystem ? '<p><strong>' + esc(ecosystem.library) + '</strong> <code>' + esc(ecosystem.apiHint) + '</code></p><p>' +
         esc(ecosystem.note) + '</p>' : '<p>此语言暂无生态库参考。</p>') :
-      '<div class="code-box"><div class="code-box-bar"><span>' + caption + '</span><button class="copy-btn" type="button" data-copy="' +
-      lang + '">复制代码</button></div><pre><code>' + CSLab.highlightCode(raw, lang) + '</code></pre></div>';
+      '<div class="code-box" data-source="' + lang + '.' + (template ? 'templateCode' : primary ? 'builtinCode' : 'customCode') +
+      '"><p class="source-link"></p><div class="code-box-bar"><span>' + caption + '</span><button class="copy-btn" type="button" data-copy="' +
+      lang + '">复制代码</button></div><pre><code>' + raw.split('\n').map(function (line) {
+        return '<span class="source-line">' + CSLab.highlightCode(line, lang) + '</span>';
+      }).join('\n') + '</code></pre></div>';
     return '<div class="lang-pane"><div class="lang-pane-head"><span class="lang-badge' + (python ? ' py' : '') + '">' +
       (python ? 'Python 3' : 'C++17') + '</span><span class="header-chip">' + esc(header) + '</span></div>' + notice + apiTable + code +
       ((template || primary) && model.tips?.length ? '<ul class="tips-list">' + model.tips.map(function (tip) {
@@ -458,6 +565,8 @@
       return state.lang === 'both' || state.lang === lang;
     }).map(function (lang) { return codePane(lang, topic[lang]); }).join('');
 
+    markSource();
+    nameScrollers(grid);
     grid.querySelectorAll('[data-copy]').forEach(function (button) {
       var sequence = 0;
       var timer;
@@ -486,7 +595,7 @@
   function guidedLesson(lesson, error) {
     if (!lesson) return error ? '<p class="loading-placeholder" role="status">' + esc(error) + '</p>' : '';
     return '<section class="card guided-lesson"><h2 class="section-title">专题讲解</h2>' +
-      '<p>' + esc(lesson.concept) + '</p><div class="api-table-wrap"><table class="api-table">' +
+      '<p>' + esc(lesson.concept) + '</p>' + studyCard(lesson.study) + '<div class="api-table-wrap"><table class="api-table">' +
       '<caption>方案对照（含备选做法）</caption><thead><tr><th scope="col">实现或方法</th><th scope="col">主要代价</th>' +
       '<th scope="col">适用条件与取舍</th></tr></thead><tbody>' + lesson.implementations.map(function (row) {
         return '<tr><th scope="row">' + esc(row.name) + '</th><td>' + esc(row.cost) + '</td><td>' + esc(row.tradeoff) + '</td></tr>';
@@ -524,21 +633,68 @@
       (retry ? '<button type="button" class="btn btn-sm" id="retryBundle">重试加载</button>' : '') + '</section>';
   }
 
+  function syncReading() {
+    if (!$('readTabs')) return;
+    var wide = global.matchMedia('(min-width: 1200px)').matches;
+    $('readTabs').hidden = wide;
+    ['lesson','source'].forEach(function (name) {
+      var tab = $(name + 'Tab');
+      var pane = $(name + 'Pane');
+      tab.tabIndex = name === reading ? 0 : -1;
+      tab.setAttribute('aria-selected', String(name === reading));
+      pane.hidden = !wide && name !== reading;
+      pane.setAttribute('role', wide ? 'region' : 'tabpanel');
+    });
+  }
+
+  function nameScrollers(root) {
+    root.querySelectorAll('pre,.svg-wrap,.api-table-wrap,.viz-array,.viz-stage,.viz-matrix,.matrix-wrap,.viz-pseudo-scroll,.viz-aux-scroll,[data-tree-canvas]').forEach(function (el) {
+      if (el.tabIndex !== 0) el.tabIndex = 0;
+      if (!el.hasAttribute('aria-label')) el.setAttribute('aria-label', el.matches('pre,.viz-pseudo-scroll') ? '代码' :
+        el.matches('.api-table-wrap,.matrix-wrap,.viz-matrix') ? '数据表格' : '实验图形与状态');
+    });
+  }
+
+  function arrangeExperiment(host) {
+    var pseudo = host.querySelector('[data-algo-code],[data-tree-pseudo]');
+    if (pseudo) $('sourcePane').prepend(pseudo);
+    var controls = host.querySelectorAll(':scope > .viz-toolbar,:scope > .algo-controls,.viz-toolbar[aria-label="演示预设"]');
+    if (controls.length) {
+      var box = document.createElement('details');
+      box.className = 'parameters';
+      box.innerHTML = '<summary>参数与操作</summary>';
+      controls[0].before(box);
+      controls.forEach(function (el) { box.append(el); });
+      box.open = !narrow() && controls.length === 1;
+      box.addEventListener('invalid', function () { box.open = true; }, true);
+    }
+    nameScrollers(workspace);
+    syncReading();
+  }
+
   function renderTopic(entry, loaded) {
     var mode = effectiveMode(entry);
     var topic = loaded.topic;
     var modeDetail = topic?.submodeDetails?.[mode];
     if (modeDetail) topic = Object.assign({}, topic, modeDetail);
+    loadedLesson = loaded;
+    activeStudy = (topic?.lesson || loaded.guide)?.study;
     renderedDetail = topic;
     var pendingMode = topic?.pendingSubmodes?.includes(mode);
     var stage = !topic ? pendingMarkup(entry, Boolean(loaded.error)) : pendingMode ?
       pendingMarkup(entry, false, '当前子模式的实验将在对应阶段开放。页面下方保留已有代码与应用场景。') :
-      '<section class="card"><div class="section-header"><h2 class="section-title">' +
-      (entry.kind === 'algo' ? '算法交互实验' : '交互演示与存储原理') + '</h2>' + playbackMarkup() +
-      '</div><div id="vizMountHost"></div></section>';
-    workspace.innerHTML = '<div id="topicTrail"></div>' + renderTips(entry, topic) + topicIntro(entry, topic) + guidedLesson(topic?.lesson || loaded.guide, loaded.guideError) + stage +
-      (topic ? '<section class="card"><h2 class="section-title">C++ 与 Python 实现</h2><div id="codeControls" class="code-controls"></div>' +
-        '<div id="codeGridHost"></div></section>' + scenarios(topic) : '') +
+      '<section class="card experiment">' + playbackMarkup() +
+      '<div id="vizMountHost"></div><p id="currentStep" aria-live="polite"></p><details id="stepDetail" hidden><summary>本步依据与去向</summary><p></p></details></section>';
+    workspace.innerHTML = '<header class="experiment-title"><h1><span>' + esc(entry.code) + '</span> ' +
+      esc(entry.name) + '</h1><p>' + esc(entry.summary) + '</p></header><div id="topicTrail"></div>' + stage +
+      (topic ? '<div id="readTabs" role="tablist" aria-label="阅读内容">' +
+        '<button role="tab" id="lessonTab" aria-controls="lessonPane" data-read="lesson">讲解</button>' +
+        '<button role="tab" id="sourceTab" aria-controls="sourcePane" data-read="source">代码</button></div>' +
+        '<div class="reading"><div id="lessonPane" aria-labelledby="lessonTab">' + renderTips(entry,topic) +
+        '<details><summary>核心思路与复杂度</summary>' + topicIntro(entry,topic) + '</details>' +
+        guidedLesson(topic.lesson || loaded.guide, loaded.guideError) +
+        '</div><section class="card" id="sourcePane" aria-labelledby="sourceTab"><h2 class="section-title">C++ 与 Python 实现</h2>' +
+        '<div id="codeControls" class="code-controls"></div><div id="codeGridHost"></div></section></div>' + scenarios(topic) : '') +
       topicMatrices(entry) + '<div id="topicRouteFooter"></div>';
     renderTrail(entry);
     if (topic) renderCode(topic);
@@ -569,12 +725,25 @@
     } else if (host) {
       host.innerHTML = '<div class="viz-stage">该专题暂无交互演示。</div>';
     }
+    if (host && topic) arrangeExperiment(host);
+    // 部分只读操作和重置在 runner 通知后写日志。观察现有日志，避免另设时钟。
+    if (entry.kind === 'ds' && host && global.MutationObserver) {
+      logObserver = new MutationObserver(function () {
+        if (page === generation && host.isConnected) syncPlayback();
+      });
+      host.querySelectorAll('.viz-step-log:not([role="alert"])').forEach(function (log) {
+        logObserver.observe(log, { childList: true, subtree: true, characterData: true });
+      });
+    }
     syncPlayback();
   }
 
   function syncSubmode(entry, submode) {
     if (!entry.submodes?.some(function (item) { return item.key === submode; }) || state.topicId !== entry.id) return;
     state.submode = submode;
+    renderedDetail = Object.assign({}, loadedLesson.topic, loadedLesson.topic.submodeDetails?.[submode]);
+    renderCode(renderedDetail);
+    syncPlayback();
     routeHash = topicHash(entry.id, submode);
     replaceHash(routeHash);
     renderSidebar();
@@ -645,6 +814,11 @@
   function onWorkspaceClick(event) {
     var target = event.target.closest('button, [data-row-href], [data-mode-link]');
     if (!target) return;
+    if (target.dataset.read) {
+      reading = target.dataset.read;
+      syncReading();
+      return;
+    }
     if (target.dataset.rowHref) {
       if (!event.target.closest('a') && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey &&
           !global.getSelection()?.toString()) global.location.hash = target.dataset.rowHref;
@@ -690,13 +864,48 @@
       syncTheme();
     });
     $('sidebarToggleBtn').addEventListener('click', function () {
-      var open = !$('sidebar').classList.contains('open');
-      setDrawer(open);
-      if (open) $('topicSearch').focus();
+      if (!narrow()) {
+        sidebarHidden = !sidebarHidden;
+        setDrawer(false);
+        return;
+      }
+      setDrawer(true);
+      $('topicSearch').focus();
     });
-    $('sidebarBackdrop').addEventListener('click', function () { setDrawer(false); $('sidebarToggleBtn').focus(); });
+    $('sidebarBackdrop').addEventListener('click', cancelDrawer);
+    $('closeNav').addEventListener('click', cancelDrawer);
+    $('domainTabs').addEventListener('change', function (event) {
+      setDrawer(false);
+      global.location.hash = event.target.value;
+      workspace.focus();
+    });
+    $('bundlePicker').addEventListener('change', function (event) {
+      var id = event.target.value;
+      if (!id) return;
+      var entry = CSLab.getTopicIndex().find(function (t) { return t.bundleId === id; });
+      collapsed.delete(id);
+      collapsed.delete(entry.domainId);
+      sidebarHidden = false;
+      setDrawer(narrow());
+      state.sidebarView = 'catalog';
+      $('clearSearchBtn').click();
+      var group = $('nav-' + id).previousElementSibling;
+      group.focus();
+      group.scrollIntoView({block:'nearest'});
+      event.target.value = '';
+    });
     $('sidebar').addEventListener('click', function (event) {
-      if (event.target.closest('a')) setDrawer(false);
+      if (event.target.closest('a')) {
+        setDrawer(false);
+        workspace.focus({ preventScroll: true });
+      }
+      var group = event.target.closest('[data-group]');
+      if (!group || state.searchQuery || state.difficulty !== 'all' || state.progress !== 'all') return;
+      var key = group.dataset.group;
+      if (collapsed.has(key)) collapsed.delete(key);
+      else collapsed.add(key);
+      group.nextElementSibling.hidden = collapsed.has(key);
+      group.setAttribute('aria-expanded', String(!collapsed.has(key)));
     });
     $('sidebarView').addEventListener('click', function (event) {
       var button = event.target.closest('[data-sidebar-view]');
@@ -709,7 +918,9 @@
       refreshFilters();
     });
     $('clearSearchBtn').addEventListener('click', function () {
+      state.category = 'all';
       state.searchQuery = '';
+      state.difficulty = state.progress = 'all';
       refreshFilters();
       $('topicSearch').focus();
     });
@@ -736,9 +947,9 @@
     });
     workspace.addEventListener('click', onWorkspaceClick);
     var mobile = global.matchMedia('(max-width: 960px)');
-    mobile.addEventListener('change', function () {
-      if (!mobile.matches) setDrawer(false);
-    });
+    mobile.addEventListener('change', moveTools);
+    moveTools();
+    global.matchMedia('(min-width: 1200px)').addEventListener('change', syncReading);
     var warning = document.createElement('span');
     warning.setAttribute('role', 'status');
     warning.id = 'progressWarning';
@@ -762,11 +973,27 @@
     CSLab.onRunnerStateChange(syncPlayback);
     global.addEventListener('hashchange', function () { route(false); });
     global.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape' && $('sidebar').classList.contains('open')) {
-        setDrawer(false);
-        $('sidebarToggleBtn').focus();
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if ($('sidebar').classList.contains('open')) {
+        if (event.key === 'Escape') cancelDrawer();
+        if (event.key !== 'Tab') return;
+        var items = Array.from($('sidebar').querySelectorAll('a,button,input,select,[tabindex="0"]'))
+          .filter(function (el) { return !el.disabled && el.getClientRects().length; });
+        var next = items.indexOf(document.activeElement) + (event.shiftKey ? -1 : 1);
+        event.preventDefault();
+        items[(next + items.length) % items.length].focus();
+        return;
       }
-      if (state.view !== 'topic' || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey ||
+      if (event.target.closest?.('[role="tablist"]')) {
+        if (['ArrowRight','ArrowLeft','Home','End'].includes(event.key)) {
+          event.preventDefault();
+          reading = event.key === 'Home' ? 'lesson' : event.key === 'End' ? 'source' : reading === 'lesson' ? 'source' : 'lesson';
+          syncReading();
+          $(reading + 'Tab').focus();
+        }
+        return;
+      }
+      if (state.view !== 'topic' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey ||
           event.target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target?.tagName)) return;
       if (event.key === 'ArrowLeft' && CSLab.stepPrev()) event.preventDefault();
       if (event.key === 'ArrowRight' && CSLab.stepNext()) event.preventDefault();

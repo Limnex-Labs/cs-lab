@@ -3,6 +3,46 @@
 
   Object.assign(CSLab.guidedLessons || (CSLab.guidedLessons = {}), {
     'min-heap': {
+      "study": {
+        "analogy": "候诊者对应堆项，叫号规则对应优先级比较器",
+        "limit": "急诊可临时更改优先级，堆中直接改键需要重新调整",
+        "mistakes": [
+          "找最大去末格？小根堆 [1,9,3] 的最大值在中间，应按目标选择堆序",
+          "删除根只看左边？补 9 后左右为 4、2，应与 2 交换"
+        ],
+        "question": "相同优先级自动保序吗？",
+        "reason": "不保证，须把到达编号纳入比较。",
+        "modes": {
+          "min": {
+            "cost": "n 项完全二叉树高度 O(log n)，上浮与下沉每层常数次比较，最坏 O(log n)，读根 O(1)，迭代额外 O(1)，动态数组扩容另计",
+            "start": "依次插入 5、2、7",
+            "turn": "2 上浮超过 5，7 留在下层",
+            "result": "首个弹出 2",
+            "meaning": "插入后上浮",
+            "trigger": "插入",
+            "anchors": {
+              "cpp.customCode": "    void push(int x) { a_.push_back(x); siftUp((int)a_.size() - 1); }",
+              "python.customCode": "        self._a.append(val)",
+              "cpp.builtinCode": "    for (int x : {35, 12, 48, 7, 23}) minHeap.push(x);",
+              "python.builtinCode": "    heapq.heappush(nums, 4)"
+            }
+          },
+          "max": {
+            "cost": "n 项沿父链择大，最坏移动 O(log n) 层，时间 O(log n)，读最大 O(1)，迭代额外 O(1)，整堆 O(n)",
+            "start": "依次插入 5、2、7",
+            "turn": "7 超过父节点 5",
+            "result": "堆顶为 7",
+            "meaning": "插入最大堆，Python 库以相反数转序",
+            "trigger": "插入",
+            "anchors": {
+              "cpp.customCode": "    maxHeap.push(35);",
+              "python.customCode": "        max_heap.push(value)",
+              "cpp.builtinCode": "    for (int x : {35, 12, 48, 7, 23}) maxHeap.push(x);",
+              "python.builtinCode": "        heapq.heappush(max_heap, -value)"
+            }
+          }
+        }
+      },
       concept: '最小堆实现优先队列：读取或删除当前最小项，插入新项。每个父节点都不大于自己的孩子，因而根最小；兄弟和不同分支之间没有大小保证。实验把完全二叉树按层压进数组，下标 i 的孩子是 2i+1 和 2i+2。插入补最后一格再上浮；删除堆顶用末尾补根，再与较小的孩子交换以恢复堆序。',
       implementations: [
         { name: '数组二叉堆（本页演示）', cost: '取最小 O(1)，插入／删最小 O(log n)；自底向上建堆 O(n)', tradeoff: '动态重复取最小值时适用；相同优先级不保证先来先出。若数组需要扩容，一次插入还可能涉及 O(n) 搬移。' },
@@ -24,6 +64,42 @@
       ]
     },
     'monotonic-stack': {
+      "study": {
+        "analogy": "一摞观景台票对应候选下标，后来挡住视线的高台对应淘汰元素",
+        "limit": "现实可以换角度，栈中弹出的候选在本次扫描不再回来",
+        "mistakes": [
+          "只弹一次？递减候选 [5,3] 遇 6 时两项都应处理，要持续比较",
+          "相等就算更大？[2,2] 没有严格更大项，应按题意选比较符"
+        ],
+        "question": "末项右侧有答案吗？",
+        "reason": "没有可比较位置，应保留未找到标记。",
+        "modes": {
+          "increasing": {
+            "cost": "n 项各压一次、至多弹一次，维护递增候选总时间 O(n)，单次最坏 O(n)，均摊 O(1)，栈空间 O(n)",
+            "start": "[3,1,2] 找左边首个更小者",
+            "turn": "1 移除 3，成为栈顶",
+            "result": "2 左边最近更小值为 1",
+            "meaning": "弹出失效候选",
+            "trigger": "弹出",
+            "anchors": {
+              "cpp.templateCode": "            stack.pop_back();",
+              "python.templateCode": "            stack.pop()"
+            }
+          },
+          "decreasing": {
+            "cost": "n 个下标只进出递减栈各至多一次，总时间 O(n)，均摊 O(1)，递减输入最坏空间 O(n)",
+            "start": "[1,3,2] 找左边首个更大者",
+            "turn": "3 淘汰 1 后入栈",
+            "result": "2 左边最近更大值为 3",
+            "meaning": "压入新候选",
+            "trigger": "入栈",
+            "anchors": {
+              "cpp.templateCode": "        stack.push_back(i);",
+              "python.templateCode": "        stack.append(i)"
+            }
+          }
+        }
+      },
       concept: '单调栈常用于找每个元素一侧最近的较大或较小值。栈里存仍可能成为答案的下标，比较时用下标读取原值。以“左边最近的严格较小值”为例，从左向右看当前项 x 时，弹掉栈顶所有大于等于 x 的元素；它们比 x 离未来位置更远，也不会比 x 更适合成为左侧较小值。留下的栈顶就是当前答案。',
       implementations: [
         { name: '顺序栈保存下标（本页演示）', cost: '扫完整个数组 O(n)，额外空间 O(n)', tradeoff: '每个下标最多入栈一次、出栈一次；一次操作可弹多个，但不代表整趟扫描会超线性。比较符号必须和是否允许相等一致。' },
@@ -44,6 +120,30 @@
       ]
     },
     'monotonic-queue': {
+      "study": {
+        "analogy": "候车名单对应队列，过了乘车时段对应下标滑出窗口",
+        "limit": "现实按到达顺序服务，本题保留的是仍有机会成为极值的候选",
+        "mistakes": [
+          "只存数不存位置？[3,3,1] 会分不清过期的 3，应保留下标",
+          "新最大进来只挤一项？[4,2] 遇 5 两项都不再有用，要从尾连续移除"
+        ],
+        "question": "窗口宽度为一时返回什么？",
+        "reason": "每个窗口只有当前项，极值就是它自己。",
+        "modes": {
+          "default": {
+            "cost": "n 个下标各入队一次、至多移除一次，总时间 O(n)，均摊 O(1)，窗口宽 k 时额外 O(k)",
+            "start": "[3,1,2] 窗宽 2 求最大",
+            "turn": "首窗最大 3，下一窗 3 过期",
+            "result": "第二窗最大 2，输出 [3,2]",
+            "meaning": "移除过期位置",
+            "trigger": "过期",
+            "anchors": {
+              "cpp.templateCode": "            candidates.pop_front();",
+              "python.templateCode": "            candidates.popleft()"
+            }
+          }
+        }
+      },
       concept: '滑动窗口每右移一格，左端过期一项，右端加入一项。维护一个存下标的双端队列：队头删过期下标，队尾删会被新项压过的旧候选，队头就是当前最大值对应的下标。本页的循环数组只是存放候选的一种方式；候选的单调顺序来自删尾规则。',
       implementations: [
         { name: '单调双端队列（本页演示）', cost: '全程 O(n)，额外空间 O(k)', tradeoff: '适用于窗口单向滑动且只问最大／最小值。最大值采用从队尾弹掉小于等于新值的项，可保留较新的等值项。' },
@@ -65,6 +165,30 @@
       ]
     },
     'union-find': {
+      "study": {
+        "analogy": "团队对应集合，组长对应代表元",
+        "limit": "日常换组很容易，并查集没有直接拆分操作",
+        "mistakes": [
+          "父节点不同就不连通？1 指 2、2 指 3 时 1 和 2 同根，须查到根",
+          "重复合并也加人数？同组再合会翻倍，根相同时直接返回"
+        ],
+        "question": "单个新成员属于哪组？",
+        "reason": "自成一组，父指针指向自己。",
+        "modes": {
+          "default": {
+            "cost": "n 点按大小合并并压缩，m 次操作总时间 O(n+mα(n))，α 为反阿克曼函数，数组 O(n)，迭代额外 O(1)",
+            "start": "1、2、3 各自独立",
+            "turn": "先合 1 与 2，再合 2 与 3",
+            "result": "1 与 3 同根，剩一组",
+            "meaning": "压缩父链",
+            "trigger": "压缩",
+            "anchors": {
+              "cpp.templateCode": "            parent_[x] = root;",
+              "python.templateCode": "            self.parent[x] = root"
+            }
+          }
+        }
+      },
       concept: '并查集维护一组互不相交的集合，支持查代表元、判断是否同组、合并两组。数组 parent 把每组表示成一棵树，根指向自己。合并时只连接两个根；按大小或按秩合并尽量避免高树，路径压缩在查找时缩短旧路径。代表元可随合并改变，不是组的固定编号。',
       implementations: [
         { name: '按秩合并 + 路径压缩（本页演示）', cost: '一系列操作的摊还代价 O(α(n))／次，空间 O(n)', tradeoff: '适合只加边的在线连通性或 Kruskal 判环；普通并查集不支持直接删除边来拆组。' },
@@ -86,6 +210,30 @@
       ]
     },
     trie: {
+      "study": {
+        "analogy": "路牌上的一个字对应边，街口的终点章对应完整词标记",
+        "limit": "路走通不代表已到目的地，只有终止位能证明词存在",
+        "mistakes": [
+          "插入 apple 就有 app？路径存在但未标词尾，只能判前缀",
+          "每个词都从头造节点？app 和 apt 共用 ap，应先查既有边"
+        ],
+        "question": "空前缀能走到哪里？",
+        "reason": "停在根，尚未消费任何字符。",
+        "modes": {
+          "default": {
+            "cost": "词长 L，假设字符查表平均 O(1)，沿边查插时间 O(L)，最坏新增 O(L) 个节点，迭代查找额外 O(1)",
+            "start": "只插 apple，从根开始",
+            "turn": "走过 app 三条边但未见终止位",
+            "result": "查前缀成功，查完整 app 失败",
+            "meaning": "补齐缺失字符边",
+            "trigger": "创建",
+            "anchors": {
+              "cpp.templateCode": "            if (!cur->children.count(c)) cur->children[c] = std::make_unique<Node>();",
+              "python.templateCode": "                cur.children[ch] = TrieNode()"
+            }
+          }
+        }
+      },
       concept: 'Trie 按字符展开字符串。根到节点的路径代表一个前缀；终止标记用于区分“只是前缀”和“恰好存有这个词”。插入沿路径补节点，查词除了路径完整还要检查终止标记；查前缀只需路径存在。枚举补全词时，定位前缀后还要遍历其子树。',
       implementations: [
         { name: '每个节点用映射保存孩子（本页比较对象）', cost: '长 L 的串插查期望 O(L)（哈希映射），空间随实际边数增长', tradeoff: '字符集大或分支稀疏时少分配空槽；如要按字典序列出答案，还需有序子映射或另行排序键。' },
@@ -107,6 +255,30 @@
       ]
     },
     'fenwick-tree': {
+      "study": {
+        "analogy": "仓库的分段小计对应树状数组格，提货单终点对应前缀右端",
+        "limit": "现实分区可以任选，这里的块长由下标最低有效位决定",
+        "mistakes": [
+          "从零更新？零的最低位贡献为零，循环不前进，内部下标从一开始",
+          "查询也向上加？查 6 要先取 5 到 6 再到 4，应减去块长"
+        ],
+        "question": "零长前缀要读几个块？",
+        "reason": "零个，直接返回加法单位元。",
+        "modes": {
+          "default": {
+            "cost": "n 项，查询每次清掉一个置位，修改沿覆盖块上跳，时间 O(log n)，树表 O(n)，额外 O(1)",
+            "start": "[1,2,3] 下标从 1 起",
+            "turn": "第 2 项加 4，前两项和变成 7",
+            "result": "查询前三项为 3+7=10",
+            "meaning": "累加修改量",
+            "trigger": "更新",
+            "anchors": {
+              "cpp.templateCode": "            tree_[x] += delta;",
+              "python.templateCode": "            self.tree[x] += delta"
+            }
+          }
+        }
+      },
       concept: '树状数组用 1-based 数组维护部分和。tree[i] 保存以 i 结尾、长度 lowbit(i) 的一段，lowbit(i) 是二进制最右侧 1 对应的值。查前缀和令 i 每次减 lowbit(i) 去掉已计入的区间；单点加值令 i 每次加 lowbit(i) 找下一段覆盖该点的区间。区间和用两个前缀和相减。',
       implementations: [
         { name: '单棵树状数组（本页演示）', cost: '单点加、前缀和、区间和均 O(log n)，额外空间 O(n)', tradeoff: '适合交替更新单点和求区间和。不能直接照搬“两前缀相减”求任意区间最小值。' },
@@ -128,6 +300,42 @@
       ]
     },
     'segment-tree': {
+      "study": {
+        "analogy": "班级分组对应区间，组长手里的加分通知对应懒标记",
+        "limit": "现实通知可重复转发，已下推的标记必须清除以免重复计算",
+        "mistakes": [
+          "全段加 2 时总和也只加 2？三项要加 6，应乘区间长度",
+          "覆盖后立刻读孩子？两项都加 1 后孩子可能还是旧值，局部访问须先下推"
+        ],
+        "question": "只剩一个位置还需下推吗？",
+        "reason": "不用，叶子没有子区间。",
+        "modes": {
+          "point": {
+            "cost": "n 项树高 O(log n)，单点修改沿一路回算，闭区间查询每层只继续两侧边界，时间 O(log n)，树 O(n)，栈 O(log n)",
+            "start": "[1,2,3] 先建和 6",
+            "turn": "位置 2 改为 5",
+            "result": "查闭段 [2,3] 得 8",
+            "meaning": "完整覆盖返回节点和",
+            "trigger": "覆盖",
+            "anchors": {
+              "cpp.templateCode": "        if (from <= l && r <= to) return sum_[p];",
+              "python.templateCode": "            return self.sums[p]"
+            }
+          },
+          "lazy": {
+            "cost": "n 项完整覆盖直接记增量，部分覆盖才传给孩子，单次区间修改时间 O(log n)，标记 O(n)，栈 O(log n)",
+            "start": "[1,2,3] 全段加 2",
+            "turn": "根和从 6 到 12，标记为 2",
+            "result": "下推后第 2 项为 4",
+            "meaning": "增量乘区间长度",
+            "trigger": "标记",
+            "anchors": {
+              "cpp.templateCode": "        sum_[p] += delta * (r - l + 1);",
+              "python.templateCode": "        self.sums[p] += delta * (r - l + 1)"
+            }
+          }
+        }
+      },
       concept: '线段树把数组区间递归拆成左右两半。每个节点保存它那一段的汇总，区间和是两段相加；区间最小值则是两段取较小。查询完整覆盖就使用节点汇总；不覆盖直接跳过；部分相交才深入。区间加时，懒标记表示节点汇总已包含这一增量，但孩子尚未接到更新。',
       implementations: [
         { name: '区间和线段树 + 懒标记（本页演示）', cost: '建树 O(n)，区间加与区间和 O(log n)，空间 O(n)', tradeoff: '整段加 Δ 时，节点和加 Δ×长度。向下访问部分区间前要先推标记，并在子节点更新后合并。' },
@@ -149,6 +357,30 @@
       ]
     },
     'avl-tree': {
+      "study": {
+        "analogy": "跷跷板两端对应左右子树，刻度差对应高度差",
+        "limit": "跷跷板看重量，AVL 只看高度差，节点数量可以不同",
+        "mistakes": [
+          "左重总是一次右旋？30、10、20 形成折线，要先左旋孩子",
+          "旋完只更新新根？旧根已降层，应先算旧根高度再算新根"
+        ],
+        "question": "空树插入一项要旋转吗？",
+        "reason": "不用，两侧空树等高。",
+        "modes": {
+          "default": {
+            "cost": "n 个节点的最少节点数随高度按斐波那契式增长，树高 O(log n)，沿途常数次局部调整，时间和递归栈 O(log n)",
+            "start": "依次插 30、20、10",
+            "turn": "30 左侧高出 2，属于 LL",
+            "result": "右旋后根 20，两侧为 10 和 30",
+            "meaning": "左高时右旋",
+            "trigger": "右旋",
+            "anchors": {
+              "cpp.templateCode": "        rotate_right(t);",
+              "python.templateCode": "        return rotate_right(t)"
+            }
+          }
+        }
+      },
       concept: 'AVL 是有高度约束的二叉搜索树：左子树键更小、右子树键更大，每个节点的左高减右高必须在 −1、0、1。插入或删除先遵守搜索树规则，再沿修改路径更新缓存高度。失衡时调整少量父子链接；旋转改变高度分布，保持中序键序。演示把空子树高度设为 0、叶子高度设为 1。',
       implementations: [
         { name: '链式 AVL，缓存高度（本页演示）', cost: '查找、插入、删除最坏 O(log n)；单次旋转 O(1)', tradeoff: '树高受较严格的局部约束。删除可能让失衡沿路径继续向上，不能普遍只修第一个节点。' },
@@ -170,6 +402,32 @@
       ]
     },
     'red-black-tree': {
+      "study": {
+        "analogy": "路口的红黑牌对应节点色，沿路记下的黑牌数对应黑高",
+        "limit": "实际路口可连遇红灯，树中红节点不能有红孩子",
+        "mistakes": [
+          "红叔也直接旋转？黑祖父下父叔同红时可先变色，再向上检查",
+          "删黑叶当作普通删除？一侧会少一个黑点，要看兄弟与侄子颜色修复"
+        ],
+        "question": "只有一个根时用什么色？",
+        "reason": "黑色，这同时满足根约束与两侧黑高相等。",
+        "modes": {
+          "default": {
+            "cost": "n 节点黑高相同且无连续红点，高度至多 2log₂(n+1)，沿路径修复时间 O(log n)，父指针迭代额外 O(1)，Python 有序表搬移 O(n)",
+            "start": "空树依次插 20、10、30、5",
+            "turn": "10 和 30 同红，插入 5 引发变色",
+            "result": "根 20 黑，10 和 30 黑，5 红",
+            "meaning": "插入后修复，手写示例未实现删除，库只保序",
+            "trigger": "插入",
+            "anchors": {
+              "cpp.customCode": "        fix_insert(*slot);",
+              "python.customCode": "        self.fix_insert(n)",
+              "cpp.builtinCode": "    prices.emplace(30, 12);",
+              "python.builtinCode": "    insort_left(keys, 20)"
+            }
+          }
+        }
+      },
       concept: '红黑树先满足二叉搜索树的键序，再维持颜色规则：根及空孩子 NIL 为黑，红节点的孩子必须是黑，从任一节点到各 NIL 的路径所含黑节点数相同。插入常先染红，避免立刻改变某条路径的黑节点数；若出现红父红子，再通过变色和旋转修复。删除黑节点时则要处理某侧黑高减少的问题。',
       implementations: [
         { name: '链式红黑树（本页演示）', cost: '查找、插入、删除最坏 O(log n)，单次旋转 O(1)', tradeoff: '可构造有序集合或字典，支持高效有序查询；修复要区分父、叔、兄弟等节点的角色与颜色。' },

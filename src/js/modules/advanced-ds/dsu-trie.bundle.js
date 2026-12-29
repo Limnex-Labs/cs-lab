@@ -456,7 +456,9 @@ if __name__ == "__main__":
       );
     }
 
+    var reject = CSLab.createFeedback(host);
     var runner = helpers.createRunner({
+      clearError: reject.clear,
       capture: function () {
         return {
           parent: parent,
@@ -503,8 +505,18 @@ if __name__ == "__main__":
       return root;
     }
 
+    function vertex(input) {
+      var id = Number(input.value);
+      if (input.value === '' || !Number.isInteger(id) || id < 0 || id >= N) {
+        reject('请选择有效的集合节点。', input);
+        return null;
+      }
+      return id;
+    }
+
     host.querySelector('#ufFindBtn').addEventListener('click', function () {
-      var a = parseInt(selA.value, 10);
+      var a = vertex(selA);
+      if (a === null) return;
       runner.run(async function (tok) {
         nodeStates = {};
         var root = await animatedFind(a, tok, 'find(' + a + ')：');
@@ -515,8 +527,10 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#ufUnionBtn').addEventListener('click', function () {
-      var a = parseInt(selA.value, 10);
-      var b = parseInt(selB.value, 10);
+      var a = vertex(selA);
+      if (a === null) return;
+      var b = vertex(selB);
+      if (b === null) return;
       runner.run(async function (tok) {
         nodeStates = {};
         var ra = await animatedFind(a, tok, '寻找 ' + a + ' 的根：');
@@ -544,8 +558,10 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#ufConnBtn').addEventListener('click', function () {
-      var a = parseInt(selA.value, 10);
-      var b = parseInt(selB.value, 10);
+      var a = vertex(selA);
+      if (a === null) return;
+      var b = vertex(selB);
+      if (b === null) return;
       runner.run(async function (tok) {
         nodeStates = {};
         var ra = await animatedFind(a, tok, '查 ' + a + ' 根：');
@@ -740,7 +756,9 @@ if __name__ == "__main__":
       return { id: node.id, ch: node.ch, isEnd: node.isEnd, children: childrenCopy };
     }
 
+    var reject = CSLab.createFeedback(host);
     var runner = helpers.createRunner({
+      clearError: reject.clear,
       commands: host.querySelectorAll('#trInsBtn, #trSearchBtn, #trPrefixBtn'),
       onReset: function () { host.querySelector('#trResetBtn').click(); },
       capture: function () {
@@ -764,7 +782,7 @@ if __name__ == "__main__":
 
     function normalizeWord(raw) {
       if (/^[a-zA-Z]+$/.test(raw)) return raw.toLowerCase();
-      setLog('请输入纯英文字母单词！', '输入无效', 'danger');
+      reject('请输入纯英文字母单词！', wordIn);
       return '';
     }
 

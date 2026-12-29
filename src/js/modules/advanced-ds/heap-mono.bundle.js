@@ -578,7 +578,9 @@ if __name__ == "__main__":
       });
     }
 
+    var reject = CSLab.createFeedback(host);
     var runner = helpers.createRunner({
+      clearError: reject.clear,
       commands: host.querySelectorAll('#hpPushBtn, #hpPopBtn, #hpRandBtn'),
       onReset: function () { host.querySelector('#hpResetBtn').click(); },
       capture: function () {
@@ -600,14 +602,11 @@ if __name__ == "__main__":
 
     pushButton.onclick = function () {
       if (runner.isLocked()) return;
-      var val = valIn.valueAsNumber;
+      if (heap.length >= 15) return reject('演示堆上限 15 个节点（4 层完全二叉树），请先弹出部分元素。', valIn);
+      var val = CSLab.validator.readInteger(valIn);
       if (!valIn.value && !valIn.validity.badInput) val = randInt(1, 50);
       if (!Number.isInteger(val) || val < -9999 || val > 9999) {
-        setLog('请输入 −9999 至 9999 之间的整数。', '输入错误', 'warn');
-        return;
-      }
-      if (heap.length >= 15) {
-        setLog('演示堆上限 15 个节点（4 层完全二叉树），请先弹出部分元素。', '上限', 'warn');
+        reject('请输入 −9999 至 9999 之间的整数。', valIn);
         return;
       }
       runner.run(async function (tok) {
@@ -645,7 +644,7 @@ if __name__ == "__main__":
 
     popButton.onclick = function () {
       if (runner.isLocked()) return;
-      if (!heap.length) { setLog('堆为空！', '空堆', 'warn'); return; }
+      if (!heap.length) return reject('堆为空，无法弹出。');
       runner.run(async function (tok) {
         hoverIdx = -1;
         var top = heap[0];
@@ -848,7 +847,7 @@ if __name__ == "__main__":
     var windowInput = form.querySelector('[data-mono-k]');
     var goal = form.querySelector('[data-mono-goal]');
     var next = form.querySelector('[data-mono-next]');
-    var error = host.querySelector('[data-mono-error]');
+    var reject = CSLab.createFeedback(host, host.querySelector('[data-mono-error]'));
     var order = host.querySelector('[data-mono-order]');
     var storage = host.querySelector('[data-mono-storage]');
     var answerTitle = host.querySelector('[data-mono-answer-title]');
@@ -858,6 +857,7 @@ if __name__ == "__main__":
     var player = helpers.createTimelinePlayer({ onFrame: render });
 
     function render(frame, index) {
+      reject.clear();
       cursor = index;
       next.disabled = cursor === tape.frames.length - 1;
       var candidates = frame.candidates;
@@ -898,14 +898,12 @@ if __name__ == "__main__":
 
     function applySequence() {
       var parsed = helpers.validator.parseNumberArray(sequenceInput.value, { maxLen: capacity, minVal: -999, maxVal: 999 });
-      var windowSize = queue ? windowInput.valueAsNumber : 0;
+      var windowSize = queue ? CSLab.validator.readInteger(windowInput) : 0;
       var message = parsed.ok ? '' : parsed.message;
       if (!message && queue && (!Number.isInteger(windowSize) || windowSize < 1 || windowSize > parsed.data.length)) {
         message = '窗口 k 必须是 1 至 ' + parsed.data.length + ' 之间的整数。';
       }
-      error.textContent = message;
-      error.classList.toggle('hidden', !message);
-      if (message) return;
+      if (message) return reject(message, parsed.ok ? windowInput : sequenceInput);
       values = parsed.data;
       k = windowSize;
       tape = queue ? queueTape(values, k, goal.value === 'max') : stackTape(values, increasing, goal.value === 'left');

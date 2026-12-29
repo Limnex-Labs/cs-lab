@@ -3,6 +3,32 @@
 
   Object.assign(CSLab.guidedLessons || (CSLab.guidedLessons = {}), {
     string: {
+      "study": {
+        "analogy": "排字架上的字块对应字符，滑动的小样对应匹配模式",
+        "limit": "同一字形可能由多个编码单元组成，代码下标应先统一口径",
+        "mistakes": [
+          "匹配必须从头开始？ABAC 查 BA 从 1 开始，首位失配应换起点",
+          "切片含右端？ABC 取 [0,2) 只得 AB，闭段要先换算右界"
+        ],
+        "question": "空模式要消费几字？",
+        "reason": "零个，所以在开头就能匹配。",
+        "modes": {
+          "default": {
+            "cost": "正文 n 个字符、模式 m 个，逐起点最多逐字比较 m 次，最坏 O(nm)，下标额外 O(1)，切片另需输出空间",
+            "start": "ABAC 查 AC，从 0 对齐",
+            "turn": "首轮第二字失配，位置 1 首字失配",
+            "result": "移到 2 匹配成功",
+            "meaning": "逐字试配",
+            "trigger": "匹配",
+            "anchors": {
+              "cpp.customCode": "        while (j < m && text[start + j] == pattern[j]) ++j;",
+              "python.customCode": "        while j < m and text[start + j] == pattern[j]:",
+              "cpp.builtinCode": "    assert(text.find(\"ABAC\") == 2);",
+              "python.builtinCode": "    assert text.find(\"ABAC\") == 2"
+            }
+          }
+        }
+      },
       concept: '串是有次序的符号序列。取下标、截子串、查找模式、拼接描述的是要做的事；字符如何编码、长度怎样记录则由实现决定。本实验按 Unicode 码点展示槽位；C++ 的 std::string 若存 UTF-8，size() 与下标按字节计。码点也不总等同于一个可见字符。',
       implementations: [
         { name: '定长数组 + 结束符（实验）', cost: '定位槽位 O(1)；未保存长度时需扫描 O(n)', tradeoff: '内存预算固定，字符后要留一格放结束符；写入前需检查容量。' },
@@ -20,6 +46,46 @@
     },
 
     'hash-table': {
+      "study": {
+        "analogy": "寄存号对应键，分柜规则对应哈希函数",
+        "limit": "同柜可放不同包，找到柜号后仍要求原键相等",
+        "mistakes": [
+          "撞桶就覆盖？模 3 时 1 和 4 同桶，应继续比键",
+          "探测删除直接清空？1 后面挤着 4 时会查不到 4，须用墓碑或重排"
+        ],
+        "question": "空表查键要插入默认值吗？",
+        "reason": "不用，纯查询不能改变元素数。",
+        "modes": {
+          "chaining": {
+            "cost": "n 键分到 b 桶，均匀散列且定长键时平均 O(1+n/b)，全冲突最坏 O(n)，存储 O(n+b)，查找额外 O(1)",
+            "start": "空的三桶表按模散列",
+            "turn": "1 和 4 都落到桶 1",
+            "result": "链中保留两个键，查 4 要比原键",
+            "meaning": "追加冲突项，库只演示键值语义",
+            "trigger": "插入",
+            "anchors": {
+              "cpp.customCode": "        buckets_[idx].push_back({key, val});",
+              "python.customCode": "        self.buckets[idx].append([key, val])",
+              "cpp.builtinCode": "    scores.emplace(\"Carol\", 92);",
+              "python.builtinCode": "scores[\"Carol\"] = 92"
+            }
+          },
+          "open-addressing": {
+            "cost": "b 槽低负载均匀探测平均 O(1)，拥挤时最多查 b 格 O(b)，表占 O(b)，额外探测 O(1)，扩容另需新表",
+            "start": "三槽线性探测，1 先占槽 1",
+            "turn": "4 同桶后移到槽 2",
+            "result": "删 1 留墓碑，查 4 仍到槽 2",
+            "meaning": "散列定位，手写例以链代探测，Python 字典封装探测",
+            "trigger": "哈希",
+            "anchors": {
+              "cpp.customCode": "        return static_cast<int>(h % buckets_.size());",
+              "python.customCode": "        return sum(ord(ch) for ch in str(key)) % self.cap",
+              "cpp.builtinCode": "    scores.emplace(\"Carol\", 92);",
+              "python.builtinCode": "scores[\"Carol\"] = 92"
+            }
+          }
+        }
+      },
       concept: '哈希表把查找、插入和删除定义在键上，不要求按下标或大小顺序访问。哈希先决定起始桶，键相等才决定是否命中。同桶的不同键会碰撞；实验能切换链地址和开放寻址，比较各自怎样放置、寻找和删除冲突键。',
       implementations: [
         { name: '链地址法（实验）', cost: '一次查询约 O(1 + α)（散列均匀）；最坏 O(n)', tradeoff: 'α = 键数 / 桶数，可以大于 1。冲突键共用一个桶，不会挡住别的桶，但长链查询慢。' },
@@ -37,6 +103,30 @@
     },
 
     'general-tree': {
+      "study": {
+        "analogy": "族谱成员对应节点，直属晚辈对应孩子列表",
+        "limit": "族谱可能有多条血缘线，树中非根节点只有一个父节点",
+        "mistakes": [
+          "右兄弟算孩子？A 的孩子 B、C 中 C 与 B 同层，沿兄弟链不加深度",
+          "删除分支只减一？子树还有两叶时会少算两个，应统计整棵子树"
+        ],
+        "question": "一棵单点树有几片叶？",
+        "reason": "一片，因为根没有孩子。",
+        "modes": {
+          "default": {
+            "cost": "n 节点全遍历逐条过边 O(n)，孩子列表递归栈 O(h)，h 为高度，兄弟也递归时最坏 O(n)，层序队列最坏 O(n)",
+            "start": "根 1 有孩子 2、3",
+            "turn": "左孩子记 2，其右兄弟为 3",
+            "result": "先序为 1、2、3",
+            "meaning": "连接兄弟",
+            "trigger": "孩子",
+            "anchors": {
+              "cpp.templateCode": "        cur->nextSibling = child;",
+              "python.templateCode": "            cur.next_sibling = child"
+            }
+          }
+        }
+      },
       concept: '有根普通树表达层级：根没有父节点，其他节点各有一个父节点，每个节点可以有任意多个孩子。追加孩子、枚举直接孩子和遍历整棵树是不同操作；孩子数组或左孩子右兄弟只是保存同一组关系的办法。',
       implementations: [
         { name: '每个节点的孩子数组（实验）', cost: '访问第 i 个孩子 O(1)；遍历 d 个孩子 O(d)', tradeoff: '自然支持逐个列出孩子和按序号访问；动态数组扩容可能搬移存下的引用。' },
@@ -54,6 +144,30 @@
     },
 
     'binary-tree': {
+      "study": {
+        "analogy": "淘汰赛的一场比赛对应节点，两路晋级方对应左右子树",
+        "limit": "真实比赛通常双方齐全，二叉节点也可能只有右孩子",
+        "mistakes": [
+          "中序必定升序？根 2 左 3 会先出 3，只有满足搜索树顺序才有保证",
+          "只有右孩子能移到左边？根 A 右 B 中序为 AB，移左变 BA，应保留方向"
+        ],
+        "question": "空树层序输出什么？",
+        "reason": "空序列，因为没有根可入队。",
+        "modes": {
+          "default": {
+            "cost": "n 节点各访问一次 O(n)，递归栈 O(h) 取决于高度 h，层序队列 O(w) 取决于最大层宽 w",
+            "start": "根 2 左 1 右 3",
+            "turn": "中序先输出左边的 1",
+            "result": "再根后右，得到 1、2、3",
+            "meaning": "层序加入左孩子",
+            "trigger": "层序",
+            "anchors": {
+              "cpp.templateCode": "        if (node->left) queue.push(node->left);",
+              "python.templateCode": "            queue.append(node.left)"
+            }
+          }
+        }
+      },
       concept: '二叉树每个节点至多有两个有区别的孩子位置：左与右。只有一个孩子时，放左或放右仍是两棵不同的树。二叉树不自带键值排序；前序、中序、后序和层序是访问约定，可以在同一棵树的不同表示上执行。',
       implementations: [
         { name: 'left / right 链式节点（实验）', cost: '已知节点时访问孩子 O(1)；存 n 个实节点 O(n)', tradeoff: '少孩子或深斜树不会留下位置空洞，增删子树时可改相关链接；需要额外保存左右引用。' },
@@ -71,6 +185,32 @@
     },
 
     bst: {
+      "study": {
+        "analogy": "分岔路牌对应节点，比界标小的门牌对应左子树",
+        "limit": "道路可能均匀分区，依次插入有序键却会让树退化成链",
+        "mistakes": [
+          "只比父节点？根 5 左孩子 2 的右侧不能放 8，还要满足祖先上界",
+          "删除双子根直接断开？根 5 带 2、8 时会散树，应移用后继并接好原链"
+        ],
+        "question": "空树插入 45 去哪？",
+        "reason": "成为根，尚无比较路径。",
+        "modes": {
+          "default": {
+            "cost": "n 节点树高 h，沿一路比较 O(h)，递归栈 O(h)，平衡时 O(log n)，单链最坏 O(n)，Python 有序表插入还要搬移",
+            "start": "根 50 左 30，插入 45",
+            "turn": "45 小于 50 又大于 30",
+            "result": "成为 30 的右孩子，中序 30、45、50",
+            "meaning": "较小键向左，库仅给有序结果",
+            "trigger": "插入",
+            "anchors": {
+              "cpp.customCode": "    if (val < root->val) root->left = insertBST(root->left, val);",
+              "python.customCode": "        root.left = insert_bst(root.left, val)",
+              "cpp.builtinCode": "    bst.insert(60);",
+              "python.builtinCode": "bisect.insort(ordered, 60)  # 保持有序插入 60 -> [20, 40, 50, 60, 70]"
+            }
+          }
+        }
+      },
       concept: '本实验的二叉搜索树把不同键组织成左子树全小于根、右子树全大于根；重复键跳过。一次查找只进入一个子树，但能省几步取决于树形。链式节点也能存普通二叉树，区别在这里还要维护全子树的排序约束。',
       implementations: [
         { name: '普通链式 BST（实验）', cost: '查找、插入、删除 O(h)，最坏 h = O(n)', tradeoff: '指针更新直观；不断插入递增的不同键会沿右边退化，不会自己调整回来。' },
@@ -88,6 +228,54 @@
     },
 
     graph: {
+      "study": {
+        "analogy": "车站对应顶点，单程票对应有向边",
+        "limit": "一张票只覆盖一个方向，改为无向图时须把反向关系也记上",
+        "mistakes": [
+          "权零就是没边？免费车仍可乘，应另设缺边标记",
+          "反向一定能走？只加 A 到 B 的有向边后从 B 查不到 A，要显式加反向边"
+        ],
+        "question": "孤立顶点要保留吗？",
+        "reason": "要，没有邻居仍是顶点集合的一员。",
+        "modes": {
+          "adjacency-list": {
+            "cost": "V 站 E 边，单独邻接表占 O(V+E)，枚举度数 d 的邻居 O(d)，迭代额外 O(1)，示例并存矩阵另需 O(V²)",
+            "start": "按顺序加 A 到 B、A 到 C",
+            "turn": "A 的列表尾部追加 C",
+            "result": "邻接次序 B、C",
+            "meaning": "追加邻接记录",
+            "trigger": "添加",
+            "anchors": {
+              "cpp.templateCode": "        adj[u].emplace_back(v, weight);",
+              "python.templateCode": "        self.adj[u].append((v, weight))"
+            }
+          },
+          "adjacency-matrix": {
+            "cost": "V 站需 V² 格，空间 O(V²)，查单边一次索引 O(1)，枚举整行 O(V)，扫描额外 O(1)",
+            "start": "A、B 两站，初始无边",
+            "turn": "仅加 A 到 B 权 0",
+            "result": "AB 格为 0，BA 格仍缺边",
+            "meaning": "写矩阵单元",
+            "trigger": "添加",
+            "anchors": {
+              "cpp.templateCode": "        matrix[u][v] = weight;",
+              "python.templateCode": "        self.matrix[u][v] = weight"
+            }
+          },
+          "forward-star": {
+            "cost": "V 个表头 E 条记录占 O(V+E)，头插 O(1)，沿链访问出度 d 的邻点 O(d)，额外 O(1)，三表并存另计矩阵",
+            "start": "按序加 A 到 B、A 到 C",
+            "turn": "新边索引 1 指回旧边 0",
+            "result": "从头枚举为 C、B",
+            "meaning": "切换表头",
+            "trigger": "添加",
+            "anchors": {
+              "cpp.templateCode": "        head[u] = static_cast<int>(to.size()) - 1;",
+              "python.templateCode": "        self.head[u] = len(self.to) - 1"
+            }
+          }
+        }
+      },
       concept: '图描述谁与谁相连；有向图还区分边从哪里指向哪里，带权图给边附值。查某一对点是否相连与列出某点全部出边是不同查询，BFS/DFS 反复用的是后一种。三个存储面板展示同一张图，因此切换表示不会改变边和方向。',
       implementations: [
         { name: '邻接表（实验）', cost: '空间 O(V+E)；访问 u 的出边 O(outdeg(u))', tradeoff: '稀疏图和遍历常用；未为邻居加索引时，查一条指定出边要扫描 u 的邻居。' },

@@ -324,7 +324,12 @@ if __name__ == "__main__":
   var esc = CSLab.escapeHtml;
   var maxValue = 999;
 
-  class InputError extends Error {}
+  class InputError extends Error {
+    constructor(message, ...controls) {
+      super(message);
+      this.controls = controls;
+    }
+  }
 
   function rangeField(name, label, value, type) {
     return '<label>' + esc(label) + ' <input class="input-sm" type="' + esc(type || 'number') +
@@ -352,13 +357,14 @@ if __name__ == "__main__":
       '<div class="viz-stage">' + stage + '</div><div class="viz-step-log" data-range-log role="status"></div>' +
       '<div class="viz-subpanel-title hidden" data-range-progress>到达最后一帧后可继续执行查询或更新。</div>';
     var controls = host.querySelector('[data-range-toolbar]');
-    var error = host.querySelector('[data-range-error]');
+    var reject = CSLab.createFeedback(host, host.querySelector('[data-range-error]'));
     var log = host.querySelector('[data-range-log]');
     var progress = host.querySelector('[data-range-progress]');
     var operations = controls.querySelectorAll('button:not([data-range-action="build"])');
     var render;
     var player = helpers.createTimelinePlayer({
       onFrame: function (frame, cursor, tape) {
+        reject.clear();
         render(frame);
         log.textContent = frame.message;
         var inProgress = cursor < tape.frames.length - 1;
@@ -369,9 +375,9 @@ if __name__ == "__main__":
 
     function field(name) { return controls.querySelector('[data-range-field="' + name + '"]'); }
     function integer(name, label, min, max) {
-      var value = field(name).valueAsNumber;
+      var value = CSLab.validator.readInteger(field(name));
       if (!Number.isInteger(value) || value < min || value > max) {
-        throw new InputError(label + '须为 ' + min + ' 至 ' + max + ' 之间的整数。');
+        throw new InputError(label + '须为 ' + min + ' 至 ' + max + ' 之间的整数。', field(name));
       }
       return value;
     }
@@ -380,15 +386,15 @@ if __name__ == "__main__":
       interval: function (n) {
         var l = integer('left', '左端点 l', 1, n);
         var r = integer('right', '右端点 r', 1, n);
-        if (l > r) throw new InputError('区间无效：左端点 l 不能大于右端点 r。');
+        if (l > r) throw new InputError('区间无效：左端点 l 不能大于右端点 r。', field('left'), field('right'));
         return { l: l, r: r };
       },
       values: function (capacity) {
         var parsed = helpers.validator.parseNumberArray(field('values').value, {
           maxLen: capacity, minVal: -maxValue, maxVal: maxValue
         });
-        if (!parsed.ok) throw new InputError(parsed.message);
-        if (!parsed.data.every(Number.isInteger)) throw new InputError('建树序列中的元素须为整数。');
+        if (!parsed.ok) throw new InputError(parsed.message, field('values'));
+        if (!parsed.data.every(Number.isInteger)) throw new InputError('建树序列中的元素须为整数。', field('values'));
         return parsed.data;
       },
       init: function (renderFrame, onAction) {
@@ -398,12 +404,10 @@ if __name__ == "__main__":
           if (!button || button.disabled) return;
           try {
             onAction(button.dataset.rangeAction);
-            error.textContent = '';
-            error.classList.add('hidden');
+            reject.clear();
           } catch (issue) {
             if (!(issue instanceof InputError)) throw issue;
-            error.textContent = issue.message;
-            error.classList.remove('hidden');
+            reject(issue.message, ...issue.controls);
           }
         };
       },
@@ -763,7 +767,7 @@ if __name__ == "__main__":
       model = tape.model;
       lab.play(tape.frames);
     });
-    build(initial, true);
+    build(initial, CSLab.getPlayMode() === 'auto');
     return { destroy: function () { treeView.destroy(); lab.destroy(); } };
   });
 })(window);

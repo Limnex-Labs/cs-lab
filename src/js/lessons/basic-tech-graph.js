@@ -2,6 +2,46 @@
   'use strict';
   Object.assign(CSLab.guidedLessons || (CSLab.guidedLessons = {}), {
     "prefix-sum": {
+      "study": {
+        "analogy": "里程牌对应前缀值，两站间路程对应读数差",
+        "limit": "实际里程单调递增，含负数的前缀值能下降",
+        "mistakes": [
+          "查闭段直接减两端？[2,5] 查首项会得到 0，右端要加一",
+          "矩形只减上方左方？2×2 全一取右下会得到 0，应补回左上"
+        ],
+        "question": "空前缀为何是 0？",
+        "reason": "没有元素参与求和，零能保持第一项原值。",
+        "modes": {
+          "1d": {
+            "cost": "n 次累加建表 O(n)，额外 O(n)，静态闭段两次读取查询 O(1)",
+            "start": "[2,−1,4] 先放 P[0]=0",
+            "turn": "依次得 2、1、5",
+            "result": "下标 1 到 2 的和为 5−2=3",
+            "meaning": "累加前缀",
+            "trigger": "2",
+            "anchors": {
+              "cpp.customCode": "    for (std::size_t i = 0; i < a.size(); ++i) p[i + 1] = p[i] + a[i];",
+              "python.customCode": "        p.append(p[-1] + value)",
+              "cpp.builtinCode": "    std::partial_sum(a.begin(), a.end(), p.begin() + 1);",
+              "python.builtinCode": "    return list(accumulate(a, initial=0))"
+            }
+          },
+          "2d": {
+            "cost": "R 行 C 列每格常数次容斥，预处理时间与空间 O(RC)，矩形四角查询 O(1)",
+            "start": "矩阵 [[1,2],[3,4]] 补零边",
+            "turn": "全矩形和 10，上行和 3，左列和 4",
+            "result": "右下格为 10−3−4+1=4",
+            "meaning": "二维容斥，内置示例仅演示一维基础",
+            "trigger": "3",
+            "anchors": {
+              "cpp.customCode": "    return p[r2 + 1][c2 + 1] - p[r1][c2 + 1] - p[r2 + 1][c1] + p[r1][c1];",
+              "python.customCode": "    return p[r2 + 1][c2 + 1] - p[r1][c2 + 1] - p[r2 + 1][c1] + p[r1][c1]",
+              "cpp.builtinCode": "    std::partial_sum(a.begin(), a.end(), p.begin() + 1);",
+              "python.builtinCode": "    return list(accumulate(a, initial=0))"
+            }
+          }
+        }
+      },
       "concept": "反复询问静态数组的区间和时，可以把重复累加提前做一次。令 P[0]=0、P[i] 表示前 i 项之和；零基半开区间 [l,r) 的和是 P[r]−P[l]。二维版本按容斥扣掉多算区域。",
       "implementations": [
         {
@@ -41,6 +81,51 @@
       ]
     },
     "two-pointers": {
+      "study": {
+        "analogy": "书架两端的书签对应左右指针，留下的书段对应候选集",
+        "limit": "书签能随意跳，线性扫描靠每次单向淘汰候选",
+        "mistakes": [
+          "无序也可以找和？[4,1,3] 求 4 会错过 1 与 3，须先保证有序",
+          "写完去重就读全数组？[2,2] 的有效长度仅 1，尾部是旧数据"
+        ],
+        "question": "只有一个 4 能凑 8 吗？",
+        "reason": "不能，两端必须来自不同位置。",
+        "modes": {
+          "opposite": {
+            "cost": "有序 n 项，两端每次至少缩小一个位置，时间 O(n)，下标额外 O(1)",
+            "start": "[1,4,7] 找 11",
+            "turn": "1+7 偏小，排除 1",
+            "result": "4+7 命中下标 1、2",
+            "meaning": "比较两端元素之和与目标值",
+            "trigger": "2",
+            "anchors": {
+              "cpp.templateCode": "        const auto sum = a[l] + a[r];",
+              "python.templateCode": "        total = a[l] + a[r]"
+            },
+            "actions": {
+              "reverse": {
+                "meaning": "交换左右端点的元素",
+                "anchors": {
+                  "cpp.templateCode": "        std::swap(a[l], a[r]);",
+                  "python.templateCode": "        a[l], a[r] = a[r], a[l]"
+                }
+              }
+            }
+          },
+          "fast-slow": {
+            "cost": "n 项按序扫描，每项最多写一次，时间 O(n)，原地覆盖额外 O(1)",
+            "start": "[1,1,4] 慢指针从 0 起",
+            "turn": "首个 1 写入，第二个 1 跳过",
+            "result": "再写 4，有效前缀 [1,4]",
+            "meaning": "保留新值",
+            "trigger": "3",
+            "anchors": {
+              "cpp.templateCode": "        if (slow == 0 || value != a[slow - 1]) a[slow++] = value;",
+              "python.templateCode": "            a[slow] = value"
+            }
+          }
+        }
+      },
       "concept": "双指针通过一个可证明的淘汰规则缩小搜索范围。对有序数组的两数之和，和太小就移动左端，和太大就移动右端；被移走的位置与剩余任何位置都无解。",
       "implementations": [
         {
@@ -80,6 +165,30 @@
       ]
     },
     "sliding-window": {
+      "study": {
+        "analogy": "伸缩镜框对应窗口，框内物品的总价对应维护的和",
+        "limit": "镜框可任意退回，双指针线性界依赖两个端点只前进",
+        "mistakes": [
+          "可随意加入负数？[−2,5] 求至少 5 会漏掉单个 5，应改用前缀与单调队列",
+          "达标只缩一次？[1,1,7] 求 7 仍可缩到一项，应循环检查"
+        ],
+        "question": "总和不足怎么办？",
+        "reason": "非负数组中任何窗口都不会更大，故无解。",
+        "modes": {
+          "default": {
+            "cost": "n 个非负数各进窗一次、出窗至多一次，时间 O(n)，只存和与端点额外 O(1)",
+            "start": "[1,4,7] 求和至少 9，空窗和 0",
+            "turn": "扩至 12，移去 1 仍有 11",
+            "result": "再移去 4 就不足，最短为 2",
+            "meaning": "纳入右端",
+            "trigger": "2",
+            "anchors": {
+              "cpp.templateCode": "        sum += a[r];",
+              "python.templateCode": "        total += value"
+            }
+          }
+        }
+      },
       "concept": "滑动窗口跟踪一个连续区间。右端加入新元素、左端删除旧元素，并更新窗口状态。定长窗口靠长度移动；变长窗口还需要条件随扩张和收缩有足够规律，才能安全丢掉边界。",
       "implementations": [
         {
@@ -119,6 +228,73 @@
       ]
     },
     "binary-search": {
+      "study": {
+        "analogy": "翻字典的页码对应搜索位置，中缝对应切分点",
+        "limit": "字典按词序排列，答案二分只要求判定结果单调",
+        "mistakes": [
+          "相等就返回左界？[1,2,2] 中的命中未必是第一个，应继续往左压",
+          "右界总能读？[1] 找大于 1 返回长度 1，访问前先判界"
+        ],
+        "question": "空数组的插入点在哪？",
+        "reason": "在 0，因为半开区间一开始就是空的。",
+        "modes": {
+          "exact": {
+            "cost": "有序 n 项，每次折半只做常数比较，最坏时间 O(log n)，迭代额外 O(1)",
+            "start": "[1,4,4,7] 查 4，区间 [0,4)",
+            "turn": "中点为 2，值等于目标",
+            "result": "命中 2，未必最左",
+            "meaning": "核对命中，源码以左界复核存在性",
+            "trigger": "3",
+            "anchors": {
+              "cpp.customCode": "    return i < static_cast<int>(a.size()) && a[i] == x ? i : -1;",
+              "python.customCode": "    return i if i < len(a) and a[i] == x else -1",
+              "cpp.builtinCode": "    const auto lo = std::lower_bound(a.begin(), a.end(), 2);",
+              "python.builtinCode": "    return bisect_left(a, x), bisect_right(a, x)"
+            }
+          },
+          "lower-bound": {
+            "cost": "有序 n 项，以小于为分界，每次排除半段，时间 O(log n)，额外 O(1)",
+            "start": "[1,4,4,7] 找首个不小于 4",
+            "turn": "中点相等就保留左侧候选",
+            "result": "首个位置为 1",
+            "meaning": "左边界判定",
+            "trigger": "3",
+            "anchors": {
+              "cpp.customCode": "        if (a[mid] < x || (upper && a[mid] == x)) l = mid + 1;",
+              "python.customCode": "        if a[mid] < x or (upper and a[mid] == x):",
+              "cpp.builtinCode": "    const auto lo = std::lower_bound(a.begin(), a.end(), 2);",
+              "python.builtinCode": "    return bisect_left(a, x), bisect_right(a, x)"
+            }
+          },
+          "upper-bound": {
+            "cost": "有序 n 项，把相等项也划到左侧，每轮折半，时间 O(log n)，额外 O(1)",
+            "start": "[1,4,4,7] 找首个大于 4",
+            "turn": "下标 2 等于 4，左界移到 3",
+            "result": "返回 3，对应 7",
+            "meaning": "右边界判定",
+            "trigger": "3",
+            "anchors": {
+              "cpp.customCode": "        if (a[mid] < x || (upper && a[mid] == x)) l = mid + 1;",
+              "python.customCode": "        if a[mid] < x or (upper and a[mid] == x):",
+              "cpp.builtinCode": "    const auto hi = std::upper_bound(a.begin(), a.end(), 2);",
+              "python.builtinCode": "    return bisect_left(a, x), bisect_right(a, x)"
+            }
+          },
+          "answer": {
+            "cost": "n 件总重 S，运力越大所需天数不增，每次模拟 O(n)，时间 O(n log(S+1))，额外 O(1)",
+            "start": "[2,4,3] 两天运完，下界 4 上界 9",
+            "turn": "运力 5 需三天，6 可前两件同送",
+            "result": "最小运力为 6",
+            "meaning": "运力可行，保留当前上界候选并继续向下试探",
+            "trigger": "3",
+            "difference": "库示例只查有序数组，没有模拟装运天数或收缩运力上界。请切换到底层手写实现查看该分支。",
+            "anchors": {
+              "cpp.customCode": "        if (used <= days) r = mid;",
+              "python.customCode": "        if used <= days:"
+            }
+          }
+        }
+      },
       "concept": "二分搜索保留一个仍可能包含答案的区间。找第一个满足条件的位置，需要条件在下标上呈“先假后真”；用半开 [lo,hi) 时，把 n 当成无答案的位置。",
       "implementations": [
         {
@@ -158,6 +334,30 @@
       ]
     },
     "coordinate-compression": {
+      "study": {
+        "analogy": "运动员成绩对应原值，按不同成绩排出的名次对应压缩坐标",
+        "limit": "现实比赛同分会跳名次，这里相邻不同值的编号只差一",
+        "mistakes": [
+          "排名保距离？1 与 100 差 99，压缩后仅差 1，算长度须回查原值",
+          "重复值各占一格？[5,5] 应同为 0，先去重再定位"
+        ],
+        "question": "只有负数能排吗？",
+        "reason": "能，排序与二分都只依赖大小关系。",
+        "modes": {
+          "default": {
+            "cost": "n 项复制排序再逐个二分，时间 O(n log n)，副本与排名额外 O(n)",
+            "start": "[4,1,4,0] 从 0 编号",
+            "turn": "去重表 [0,1,4]",
+            "result": "原序排名 [2,1,2,0]",
+            "meaning": "按原值查排名",
+            "trigger": "4",
+            "anchors": {
+              "cpp.templateCode": "        ranks.push_back(static_cast<int>(std::lower_bound(keys.begin(), keys.end(), value) - keys.begin()));",
+              "python.templateCode": "    return [bisect_left(keys, value) for value in a]"
+            }
+          }
+        }
+      },
       "concept": "把实际值按顺序映射到连续编号；同值同编号，大小关系保留，原始距离不保留。常用来让稀疏大坐标适合数组、树状数组等按下标访问的结构。",
       "implementations": [
         {
@@ -197,6 +397,30 @@
       ]
     },
     "greedy": {
+      "study": {
+        "analogy": "同一间会议室对应独占资源，预约单对应时间区间",
+        "limit": "实际会议有收益差异，按结束时间选择只保证数量最多",
+        "mistakes": [
+          "开始最早最好？[0,8) 会挡住 [1,2)、[2,3)，应先看结束时间",
+          "端点相碰也冲突？[1,2)、[2,4) 可相接，半开段允许等号"
+        ],
+        "question": "没有预约时选几场？",
+        "reason": "零场，空集已是最大可行方案。",
+        "modes": {
+          "default": {
+            "cost": "n 个半开区间，排序 O(n log n) 主导后续线性扫描，输出及排序副本占 O(n)",
+            "start": "[1,3)、[2,5)、[3,6) 按结束排",
+            "turn": "先取第一场，第二场冲突",
+            "result": "第三场恰可衔接，选 2 场",
+            "meaning": "更新可用时间",
+            "trigger": "4",
+            "anchors": {
+              "cpp.templateCode": "            last_end = activity.second;",
+              "python.templateCode": "            last_end = end"
+            }
+          }
+        }
+      },
       "concept": "贪心每步作一个局部选择；关键是证明这个选择可以出现在某个最优解里，且留下的子问题仍适合重复同样的规则。区间选最多个时，最早结束的活动为后续留下最多时间。",
       "implementations": [
         {
@@ -236,6 +460,42 @@
       ]
     },
     "dfs-bfs": {
+      "study": {
+        "analogy": "探洞时的路口对应顶点，粉笔记号对应已发现集合",
+        "limit": "实地返程需要路，递归返回只需弹栈，有向边不必反向存在",
+        "mistakes": [
+          "出队再标记？A 和 B 同层且都指向 C 会排入两份 C，发现即标记",
+          "最少跳等于最省钱？直达费 9、两跳各 1 时直达更贵，改按权松弛"
+        ],
+        "question": "孤立起点能访问几个点？",
+        "reason": "只有自己，第一轮就找不到出边。",
+        "modes": {
+          "dfs": {
+            "cost": "邻接表有 V 点 E 边，标记后每点至多进栈一次，每条出边扫描一次，时间 O(V+E)，标记与最深递归栈 O(V)",
+            "start": "从 A 按 AB、AC、BD 深搜",
+            "turn": "B 先深入 D，返回后才轮到 C",
+            "result": "访问序 A B D C",
+            "meaning": "沿树边深入",
+            "trigger": "4",
+            "anchors": {
+              "cpp.templateCode": "        if (!seen[v]) dfs(graph, v, seen, order);",
+              "python.templateCode": "                visit(v)"
+            }
+          },
+          "bfs": {
+            "cost": "邻接表有 V 点 E 边，每点至多入队一次，出边共扫至多 E 次，时间 O(V+E)，标记与队列额外 O(V)。等权时按层首次发现即得到最少边数路径",
+            "start": "A 起按 AB、AC、BD 广搜",
+            "turn": "B、C 同在第 1 层",
+            "result": "D 经 B 在第 2 层",
+            "meaning": "给新邻点定层",
+            "trigger": "5",
+            "anchors": {
+              "cpp.templateCode": "            dist[v] = dist[u] + 1;",
+              "python.templateCode": "                dist[v] = dist[u] + 1"
+            }
+          }
+        }
+      },
       "concept": "两种遍历都沿边探索，通常为顶点维护访问状态。DFS 用递归调用栈或显式栈深入；BFS 用队列分层，在边等价时首次到达记录最少边数。",
       "implementations": [
         {
@@ -275,6 +535,30 @@
       ]
     },
     "topological-sort": {
+      "study": {
+        "analogy": "装修工序对应顶点，尚未完工的前置任务数对应入度",
+        "limit": "人员不足会推迟开工，图中只考虑依赖关系",
+        "mistakes": [
+          "只从一个入口开始？A、B 同指 C 时漏掉 B，所有零入度点都应排队",
+          "剩余点都属于环？A 与 B 互指且 B 指向 C，C 也被阻塞，要另查环成员"
+        ],
+        "question": "没有依赖时顺序唯一吗？",
+        "reason": "多于一个点就不唯一，因为任一点都可先取。",
+        "modes": {
+          "default": {
+            "cost": "V 点 E 条有向边，统计和扣减入度各扫一遍边，时间 O(V+E)，队列与入度表额外 O(V)",
+            "start": "A、B 都指向 C，C 入度 2",
+            "turn": "先出 A，C 仍有一个前驱",
+            "result": "再出 B 才轮到 C，得到 A B C",
+            "meaning": "扣除前驱",
+            "trigger": "5",
+            "anchors": {
+              "cpp.templateCode": "            if (--indegree[v] == 0) ready.push(v);",
+              "python.templateCode": "            indegree[v] -= 1"
+            }
+          }
+        }
+      },
       "concept": "拓扑序要求每条有向边 u→v 都令 u 排在 v 前面。只有有向无环图有拓扑序。Kahn 算法每次从剩余图中取一个入度为 0 的点，再移除其出边。",
       "implementations": [
         {
@@ -314,6 +598,42 @@
       ]
     },
     "dijkstra": {
+      "study": {
+        "analogy": "地图的路口对应顶点，便签上的最短里程对应暂定距离",
+        "limit": "路上可能领到返款，定型法要求每段代价非负",
+        "mistakes": [
+          "发现就定型？直达 8 和绕行 2 加 1 并存时应保留改成 3 的机会",
+          "堆顶必然有效？同点先压 8 再压 3，旧 8 弹出时要跳过"
+        ],
+        "question": "零权边能走吗？",
+        "reason": "能，路径代价不会降低，定型证明仍成立。",
+        "modes": {
+          "naive": {
+            "cost": "V 点 E 条非负边，至多 V 轮各扫 V 点再遍历出边，时间 O(V²+E)，简单图为 O(V²)，距离与标记额外 O(V)",
+            "start": "从 A 到 B 直达 8，经 C 两段为 2 和 1",
+            "turn": "先定型 C，把 B 从 8 降到 3",
+            "result": "B 定型为 3",
+            "meaning": "线性选择白点",
+            "trigger": "3",
+            "anchors": {
+              "cpp.templateCode": "            if (!settled[v] && (u < 0 || dist[v] < dist[u])) u = v;",
+              "python.templateCode": "        u = min((v for v in range(n) if not settled[v]), key=lambda v: dist[v], default=-1)"
+            }
+          },
+          "heap": {
+            "cost": "V 点 E 条非负边，堆保留至多 E 个旧条目，时间 O((V+E) log(E+1))，简单连通图可写 log V，额外空间 O(V+E)",
+            "start": "从 A 出发，AB 权 8、AC 权 2、CB 权 1",
+            "turn": "堆中 B 的 3 先于 8 弹出",
+            "result": "跳过旧条目，B 保持 3",
+            "meaning": "将改进值入堆",
+            "trigger": "6",
+            "anchors": {
+              "cpp.templateCode": "            pending.emplace(candidate, v);",
+              "python.templateCode": "                heappush(pending, (candidate, v))"
+            }
+          }
+        }
+      },
       "concept": "在所有边权非负时，每次挑当前暂定距离最小的未确定顶点并确认其距离，再用它的出边尝试缩短邻居距离。负权边可能让后来访问的路径推翻已确认距离。",
       "implementations": [
         {
@@ -353,6 +673,42 @@
       ]
     },
     "bellman-ford-spfa": {
+      "study": {
+        "analogy": "汇兑站对应顶点，转账手续费对应可正可负的边权",
+        "limit": "真实手续费常按比例变化，本例把每条边的费用固定相加",
+        "mistakes": [
+          "见负边就报环？单边费用 −2 无回程，应检查可达环能否持续降价",
+          "全图负环都影响源点？孤立负自环不可达，松弛前要查源端距离"
+        ],
+        "question": "只剩源点也要判环吗？",
+        "reason": "要，费用 −1 的自环每走一次都会降价。",
+        "modes": {
+          "bellman-ford": {
+            "cost": "V 点 E 边，每轮扫描 E 条边，最多 V−1 轮再判环，最坏时间 O(VE)，距离表额外 O(V)",
+            "start": "从 A 出发，先扫 BC 权 −2，再扫 AB 权 3",
+            "turn": "首轮 B 得 3，C 尚不可达",
+            "result": "次轮 C 得 1，额外检查无下降",
+            "meaning": "判断全边松弛",
+            "trigger": "3",
+            "anchors": {
+              "cpp.templateCode": "            if (dist[u] == INF || dist[u] + w >= dist[v]) continue;",
+              "python.templateCode": "            if dist[u] != inf and dist[u] + w < dist[v]:"
+            }
+          },
+          "spfa": {
+            "cost": "V 点 E 边，队列只处理可能传播改进的点，最坏仍需 O(VE) 时间，入队标记与路径边数额外 O(V)",
+            "start": "A 到 B 费用 2，B 到 A 费用 −1",
+            "turn": "弹 B 时回到 A 的候选为 1",
+            "result": "未优于 0，队空，B 为 2",
+            "meaning": "检查出边改进",
+            "trigger": "4",
+            "anchors": {
+              "cpp.templateCode": "            if (dist[u] + w >= dist[v]) continue;",
+              "python.templateCode": "            if dist[u] + w >= dist[v]:"
+            }
+          }
+        }
+      },
       "concept": "Bellman–Ford 用出边的松弛反复传播距离。没有源点可达的负环时，有限最短路可以选成简单路径，所以最多需要 V−1 轮；之后若仍可从可达点严格改善，则存在源点可达负环。",
       "implementations": [
         {
@@ -392,6 +748,30 @@
       ]
     },
     "floyd-warshall": {
+      "study": {
+        "analogy": "中转站对应允许经过的顶点，票价表一格对应一对站点的距离",
+        "limit": "真实换乘受班次限制，矩阵里只需两段都可达",
+        "mistakes": [
+          "无车就填零？A 到 B 不通会变成免费直达，应记无穷",
+          "负环让全表失效？孤立 C 自环为负不影响 A 到 B，须检查进出环的路径"
+        ],
+        "question": "零条边能回到自己吗？",
+        "reason": "能，空路径给出费用 0 的初值。",
+        "modes": {
+          "default": {
+            "cost": "V 个点逐一充当中转，每轮查 V² 对，时间 O(V³)，保存距离矩阵需 O(V²) 空间",
+            "start": "AB=3，BC=2，AC=9",
+            "turn": "开放 B 后 3+2 小于 9",
+            "result": "无别的边，AC 最短为 5",
+            "meaning": "经中转改善距离",
+            "trigger": "4",
+            "anchors": {
+              "cpp.templateCode": "                if (candidate < dist[i][j]) dist[i][j] = candidate;",
+              "python.templateCode": "                    dist[i][j] = min(dist[i][j], dist[i][k] + dist[k][j])"
+            }
+          }
+        }
+      },
       "concept": "Floyd–Warshall 维护每对顶点距离。处理顶点 k 时，比较保持原路径和经 k 中转两种选择。k 必须是最外层循环：一轮结束后，才允许把 k 加入所有点对可使用的中转集合。",
       "implementations": [
         {
@@ -426,6 +806,42 @@
       ]
     },
     "minimum-spanning-tree": {
+      "study": {
+        "analogy": "铺线的村庄对应顶点，工程报价对应无向边权",
+        "limit": "实际工程常铺备用环路，生成树只保留连通必需的边",
+        "mistakes": [
+          "总挑最轻就行？三角形三条边都选会成环，须跨越不同分量",
+          "断网也能铺成一棵树？两座孤岛间无边只能返回森林，应同时报分量数"
+        ],
+        "question": "一个村庄要铺几条线？",
+        "reason": "零条，因为单点已经连通。",
+        "modes": {
+          "prim": {
+            "cost": "V 点 E 边，候选边各入出堆至多一次，含孤点时间 O(V+E log(E+1))，标记与堆额外 O(V+E)",
+            "start": "AB=3、BC=1，从 A 启动",
+            "turn": "走 AB 才能发现 BC",
+            "result": "两条边都选，总重 4",
+            "meaning": "加入跨界候选",
+            "trigger": "3",
+            "anchors": {
+              "cpp.templateCode": "            if (!seen[v]) pending.emplace(w, v);",
+              "python.templateCode": "                heappush(pending, (w, v))"
+            }
+          },
+          "kruskal": {
+            "cost": "V 点 E 边，排序主导时间 O(V+E log(E+1))，代表元占 O(V)，复制边表还需 O(E)",
+            "start": "AB=3、BC=1，三点各自独立",
+            "turn": "先合并 B、C",
+            "result": "再选 AB 得总重 4",
+            "meaning": "连接不同集合",
+            "trigger": "5",
+            "anchors": {
+              "cpp.templateCode": "        parent[b] = a;",
+              "python.templateCode": "        parent[b] = a"
+            }
+          }
+        }
+      },
       "concept": "最小生成树在无向连通图中选 V−1 条边连接所有顶点，总代价最小。它优化的是整张网络的边权之和，通常不保留指定起点到各点的最短路。图不连通时只能求最小生成森林。",
       "implementations": [
         {

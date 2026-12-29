@@ -881,6 +881,7 @@ if __name__ == "__main__":
 
       stage.querySelectorAll('[data-gt-node]').forEach(function (g) {
         g.addEventListener('click', function () {
+          reject.clear();
           selectedId = g.getAttribute('data-gt-node');
           setLog('已选中节点 "' + findEntry(root, selectedId).node.label + '"，现在可为它添加子节点或删除该子树。', '节点选择');
           render();
@@ -891,6 +892,7 @@ if __name__ == "__main__":
       if (seg) {
         seg.querySelectorAll('.seg-btn').forEach(function (btn) {
           btn.addEventListener('click', function () {
+            reject.clear();
             storageView = btn.getAttribute('data-st');
             render();
           });
@@ -906,7 +908,9 @@ if __name__ == "__main__":
       };
     }
 
+    var reject = CSLab.createFeedback(host);
     var runner = helpers.createRunner({
+      clearError: reject.clear,
       capture: function () {
         return {
           nextId: nextId,
@@ -931,7 +935,7 @@ if __name__ == "__main__":
     host.querySelector('#gtAddBtn').addEventListener('click', function () {
       var info = analyzeTree(root, 0, null);
       if (info.items.length >= 16) {
-        setLog('演示树节点上限为 16 个，请删除部分节点或重置。', '上限', 'warn');
+        reject('演示树节点上限为 16 个，请删除部分节点或重置。', labelIn);
         return;
       }
       runner.recordInstant(function () {
@@ -950,7 +954,7 @@ if __name__ == "__main__":
     host.querySelector('#gtDelBtn').addEventListener('click', function () {
       var entry = findEntry(root, selectedId);
       if (!entry.parent) {
-        setLog('不能删除根节点 Root，请选择其他子节点删除。', '保护根节点', 'warn');
+        reject('不能删除根节点 Root，请选择其他子节点删除。');
         return;
       }
       runner.recordInstant(function () {
@@ -1135,7 +1139,9 @@ if __name__ == "__main__":
       );
     }
 
+    var reject = CSLab.createFeedback(host);
     var runner = helpers.createRunner({
+      clearError: reject.clear,
       commands: host.querySelectorAll('#bstInsBtn, #bstFindBtn, #bstDelBtn, #bstPreBtn, #bstInBtn, #bstPostBtn, #bstLvlBtn, #bstRandBtn'),
       onReset: function () { host.querySelector('#bstResetBtn').click(); },
       capture: function () {
@@ -1155,10 +1161,17 @@ if __name__ == "__main__":
       }
     });
 
+    function containsKey(key) {
+      var node = root;
+      while (node && node.val !== key) node = key < node.val ? node.left : node.right;
+      return Boolean(node);
+    }
+
     host.querySelector('#bstInsBtn').addEventListener('click', function () {
       if (runner.isLocked()) return;
       var val = CSLab.validator.readInteger(valIn);
-      if (Number.isNaN(val)) return setLog('请输入安全整数键。', '输入无效', 'danger');
+      if (Number.isNaN(val)) return reject('请输入安全整数键。', valIn);
+      if (containsKey(val)) return reject('值 ' + val + ' 已存在于 BST 中，无法重复插入。', valIn);
       runner.run(async function (tok) {
         nodeStates = {}; travSeq = [];
 
@@ -1174,12 +1187,6 @@ if __name__ == "__main__":
         var cur = root;
         while (cur) {
           nodeStates[cur.val] = 'active';
-          if (val === cur.val) {
-            nodeStates[cur.val] = 'warn';
-            setLog('值 ' + val + ' 已存在于 BST 中，跳过重复插入。', '已存在', 'warn');
-            render();
-            return;
-          }
           var dir = val < cur.val ? '左' : '右';
           setLog('比较 ' + val + (val < cur.val ? ' < ' : ' > ') + cur.val + '，向' + dir + '子树前进...', '比较中');
           render();
@@ -1214,7 +1221,7 @@ if __name__ == "__main__":
     host.querySelector('#bstFindBtn').addEventListener('click', function () {
       if (runner.isLocked()) return;
       var val = CSLab.validator.readInteger(valIn);
-      if (Number.isNaN(val)) return setLog('请输入安全整数键。', '输入无效', 'danger');
+      if (Number.isNaN(val)) return reject('请输入安全整数键。', valIn);
       runner.run(async function (tok) {
         nodeStates = {}; travSeq = [];
         var cur = root;
@@ -1239,8 +1246,8 @@ if __name__ == "__main__":
     host.querySelector('#bstDelBtn').addEventListener('click', function () {
       if (runner.isLocked()) return;
       var key = CSLab.validator.readInteger(valIn);
-      if (Number.isNaN(key)) return setLog('请输入安全整数键。', '输入无效', 'danger');
-      if (!root) return;
+      if (Number.isNaN(key)) return reject('请输入安全整数键。', valIn);
+      if (!containsKey(key)) return reject(root ? '未找到待删除节点 ' + key + '。' : '树为空，无法删除。', valIn);
       runner.run(async function (tok) {
         nodeStates = {}; travSeq = [];
 
@@ -1254,11 +1261,6 @@ if __name__ == "__main__":
           if (!(await runner.sleep(360, tok)) || !runner.isAlive(tok)) return;
           parent = cur;
           cur = key < cur.val ? cur.left : cur.right;
-        }
-        if (!cur) {
-          setLog('未找到节点 ' + key + '，无需删除。', '未找到', 'warn');
-          render();
-          return;
         }
 
         nodeStates[cur.val] = 'danger';
@@ -1307,7 +1309,8 @@ if __name__ == "__main__":
     });
 
     function runTrav(mode) {
-      if (runner.isLocked() || !root) return;
+      if (runner.isLocked()) return;
+      if (!root) return reject('树为空，无法遍历。');
       runner.run(async function (tok) {
         nodeStates = {};
         travSeq = [];
@@ -1520,7 +1523,9 @@ if __name__ == "__main__":
     }
 
     state = initialState();
+    const reject = CSLab.createFeedback(host);
     const runner = helpers.createRunner({
+      clearError: reject.clear,
       capture: () => state,
       restore: (frame) => { state = frame; render(); }
     });
@@ -1531,9 +1536,9 @@ if __name__ == "__main__":
     }
 
     function readIndex() {
-      const i = at('Index').valueAsNumber;
+      const i = CSLab.validator.readInteger(at('Index'));
       if (Number.isInteger(i) && i >= 1 && i <= limit) return i;
-      report('顺序下标越界，请输入 1 至 ' + limit + ' 的整数。', '输入校验', 'danger');
+      reject('顺序下标越界，请输入 1 至 ' + limit + ' 的整数。', at('Index'));
       return null;
     }
 
@@ -1543,17 +1548,16 @@ if __name__ == "__main__":
     }
 
     at('Insert').onclick = function () {
-      runner.start();
       const i = readIndex();
       if (i === null) return;
-      const value = at('Value').valueAsNumber;
+      const value = CSLab.validator.readInteger(at('Value'));
       const slots = getSlots();
       if (!Number.isInteger(value) || Math.abs(value) > 999) {
-        report('节点值必须是 -999 至 999 的整数。', '输入校验', 'danger');
+        reject('节点值必须是 -999 至 999 的整数。', at('Value'));
         return;
       }
       if (slots[i] || (i > 1 && !slots[Math.floor(i / 2)])) {
-        report(slots[i] ? '该下标已有节点。' : '父节点不存在，无法连接该节点。', '位置校验', 'danger');
+        reject(slots[i] ? '该下标已有节点。' : '父节点不存在，无法连接该节点。', at('Index'));
         return;
       }
       runner.recordInstant(() => {
@@ -1566,12 +1570,11 @@ if __name__ == "__main__":
     };
 
     at('Delete').onclick = function () {
-      runner.start();
       const i = readIndex();
       if (i === null) return;
       const slots = getSlots();
       if (!slots[i]) {
-        report(state.root ? '该下标没有节点。' : '空树无法删除节点。', '位置校验', 'danger');
+        reject(state.root ? '该下标没有节点。' : '空树无法删除节点。', at('Index'));
         return;
       }
       runner.recordInstant(() => {
@@ -1655,9 +1658,8 @@ if __name__ == "__main__":
     }
 
     function traverse(mode) {
-      runner.start();
       if (!state.root) {
-        report('空树无法遍历，请先插入根节点。', '空树', 'danger');
+        reject('空树无法遍历，请先插入根节点。');
         return;
       }
       const visitAt = ['pre', 'in', 'post'].indexOf(mode);
@@ -1816,10 +1818,11 @@ if __name__ == "__main__":
         panel.querySelector('h3').style.color = key === mode ? 'var(--viz-active)' : '';
         at('Views').appendChild(panel);
       }
-      if (notify) helpers.onSubmodeChange(mode);
+      if (notify) { reject.clear(); helpers.onSubmodeChange(mode); }
     }
 
     function choose(kind, id) {
+      reject.clear();
       state.selection = { kind: kind, id: id };
       if (kind === 'vertex') at('Vertex').value = id;
       else {
@@ -1920,7 +1923,9 @@ if __name__ == "__main__":
     }
 
     state = initialState();
+    const reject = CSLab.createFeedback(host);
     const runner = helpers.createRunner({
+      clearError: reject.clear,
       capture: () => state,
       restore: (frame) => { state = frame; render(); }
     });
@@ -1964,7 +1969,7 @@ if __name__ == "__main__":
 
     at('AddVBtn').onclick = function () {
       const id = Object.keys(positions).find((key) => !state.vertices.includes(key));
-      if (!id) { report('画布最多支持 8 个顶点。', '容量上限', 'danger'); return; }
+      if (!id) { reject('画布最多支持 8 个顶点。'); return; }
       edit(() => {
         state.vertices.push(id);
         state.vertices.sort();
@@ -1975,7 +1980,7 @@ if __name__ == "__main__":
 
     at('DeleteVertex').onclick = function () {
       const id = at('Vertex').value;
-      if (!id) { report('空图无法删除顶点。', '空图', 'danger'); return; }
+      if (!id) { reject('空图无法删除顶点。', at('Vertex')); return; }
       edit(() => {
         state.vertices = state.vertices.filter((item) => item !== id);
         state.edges = state.edges.filter((edge) => edge.u !== id && edge.v !== id);
@@ -1986,15 +1991,15 @@ if __name__ == "__main__":
     function edgeOperation(add) {
       const u = at('U').value;
       const v = at('V').value;
-      if (!u || !v || u === v) { report('请选择起点和终点两个不同顶点。', '边端点校验', 'danger'); return; }
+      if (!u || !v || u === v) { reject('请选择起点和终点两个不同顶点。', at('U'), at('V')); return; }
       const existing = state.edges.find((edge) =>
         (edge.u === u && edge.v === v) || (!state.directed && edge.u === v && edge.v === u));
       const separator = state.directed ? ' → ' : ' — ';
       if (add) {
-        if (existing) { report('这条边已存在。', '重复边', 'danger'); return; }
-        const weight = state.weighted ? at('Weight').valueAsNumber : 1;
+        if (existing) { reject('这条边已存在。', at('U'), at('V')); return; }
+        const weight = state.weighted ? CSLab.validator.readInteger(at('Weight')) : 1;
         if (!Number.isInteger(weight) || Math.abs(weight) > 999) {
-          report('边权必须是 -999 至 999 的整数。', '边权校验', 'danger');
+          reject('边权必须是 -999 至 999 的整数。', at('Weight'));
           return;
         }
         const edge = makeEdge(u, v, weight);
@@ -2003,7 +2008,7 @@ if __name__ == "__main__":
           state.selection = { kind: 'edge', id: edge.id };
         }, '已添加边 ' + u + separator + v + '。');
       } else {
-        if (!existing) { report('找不到指定边。', '删除失败', 'danger'); return; }
+        if (!existing) { reject('找不到指定边。', at('U'), at('V')); return; }
         edit(() => {
           state.edges = state.edges.filter((edge) => edge !== existing);
           state.selection = null;
@@ -2013,7 +2018,7 @@ if __name__ == "__main__":
 
     function traverse(breadthFirst) {
       const start = at('Vertex').value;
-      if (!start) { report('空图无法遍历。', '空图', 'danger'); return; }
+      if (!start) { reject('空图无法遍历。', at('Vertex')); return; }
       const data = storage();
       const mode = breadthFirst ? 'BFS' : 'DFS';
       const label = breadthFirst ? '辅助队列' : '辅助栈';

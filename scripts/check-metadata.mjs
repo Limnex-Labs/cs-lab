@@ -1,3 +1,4 @@
+import {auditLessons} from './lib/audit-lessons.mjs';
 import { isMain, runCli } from './verify-all.mjs';
 
 const legacyIds = [
@@ -361,8 +362,13 @@ export function check(data, { strict, topic } = {}) {
     checkTopic(detail, strict, errors, lesson);
   }
   checkMatrices(data, strict, errors);
+  let review='';
+  if (strict) {
+    try { review=auditLessons(data,errors); }
+    catch(e) { errors.push('讲解核查 '+e.message); }
+  }
   const target = topic && !details.length ? `，${topic} 的详情尚未落地` : '';
-  return { summary: `检查 ${data.topicIndex.length} 项索引、${details.length} 项专题详情、${guides} 节专题讲解、${data.comparisonMatrices.length} 组矩阵${target}。`, errors };
+  return { summary: `检查 ${data.topicIndex.length} 项索引、${details.length} 项专题详情、${guides} 节专题讲解、${data.comparisonMatrices.length} 组矩阵${target}。${review}`, errors };
 }
 
 if (isMain(import.meta.url)) void runCli(undefined, 'meta');

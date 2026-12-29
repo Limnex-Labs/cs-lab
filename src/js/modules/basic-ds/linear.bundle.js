@@ -443,7 +443,7 @@ if __name__ == "__main__":
         ],
         builtinCode:
 `#include <cassert>
-#include <iterator>
+#include <algorithm>
 #include <iostream>
 #include <list>
 
@@ -452,9 +452,11 @@ int main() {
     lst.push_front(5);              // [5, 10, 20, 30]
     lst.push_back(40);              // [5, 10, 20, 30, 40]
 
-    auto it = std::next(lst.begin(), 2); // 指向 20
+    auto it = std::find(lst.begin(), lst.end(), 20); // 先按值定位
     lst.erase(it);                  // O(1) 原地摘除 20 -> [5, 10, 30, 40]
 
+    for (int value : lst) std::cout << value << " ";
+    std::cout << std::endl;
     for (auto rit = lst.rbegin(); rit != lst.rend(); ++rit) {
         std::cout << *rit << " ";   // 反向遍历: 40 30 10 5
     }
@@ -540,7 +542,14 @@ int main() {
     DNode* middle = list.insertAfter(left, 20);
     assert(middle->val == 20 && middle->prev == left && right->prev == middle);
 
-    list.removeNode(middle);
+    int forward = 0, backward = 0;
+    for (auto p = left; p->next; p = p->next) forward = forward * 100 + p->val;
+    for (auto p = right; p->prev; p = p->prev) backward = backward * 100 + p->val;
+    assert(forward == 102030 && backward == 302010);
+
+    auto match = left;
+    while (match->next && match->val != 20) match = match->next;
+    list.removeNode(match);
     assert(left->next == right && right->prev == left);
     return 0;
 }`
@@ -559,9 +568,16 @@ int main() {
 
 # Python 标准库 OrderedDict 底层就是“哈希表 + 双向链表”
 cache = OrderedDict()
-cache["a"] = 1
 cache["b"] = 2
-cache["c"] = 3
+cache["a"] = 1
+cache.move_to_end("a", last=False)  # 新键先加入，再移到表头
+cache.setdefault("c", 3)  # 新键直接追加在末尾
+cache["d"] = 4
+key = next(k for k, v in cache.items() if v == 4)
+cache.pop(key)
+forward = list(cache.values())
+backward = list(reversed(cache.values()))
+assert forward == [1, 2, 3] and backward == [3, 2, 1]
 
 # 访问 "a" 后将其 O(1) 移动到链表末尾（代表最近使用）
 cache.move_to_end("a")
@@ -622,7 +638,21 @@ if __name__ == "__main__":
     right = nodes.push_back(30)
     assert left.next is right and right.prev is left
 
-    nodes.remove_node(left)
+    forward, backward = [], []
+    p = nodes.head.next
+    while p is not nodes.tail:
+        forward.append(p.val)
+        p = p.next
+    p = nodes.tail.prev
+    while p is not nodes.head:
+        backward.append(p.val)
+        p = p.prev
+    assert forward == [10, 30] and backward == [30, 10]
+
+    match = nodes.head.next
+    while match is not nodes.tail and match.val != 10:
+        match = match.next
+    nodes.remove_node(match)
     assert nodes.head.next is right and right.prev is nodes.head
     assert right.next is nodes.tail and nodes.tail.prev is right`
       },
@@ -826,6 +856,60 @@ if __name__ == "__main__":
       bundleId: 'basic-ds-linear',
       memoryModel: '这里用固定大小的连续数组，front 是队头下标，rear 是下次写入下标。出队后 front 加 1，入队后 rear 加 1，元素不搬家。如果 rear 到达数组末尾，即使左边有空位也无法入队。这是该实现的假溢出，不是 FIFO 的限制。',
       lesson: {
+        "study": {
+          "analogy": "食堂取餐口的票号对应任务，叫号窗口对应队头",
+          "limit": "现实中可以让急单插队，严格的 FIFO 不允许",
+          "mistakes": [
+            "有空格就能写？线性三槽写满再取一次，尾标仍为 3，须判尾界或改用回绕",
+            "头尾相遇就清空？三槽连写三次也会相遇，应查计数或预留一槽"
+          ],
+          "question": "只剩一人离开后还留着尾指针吗？",
+          "reason": "不留，队尾已没有合法节点可指。",
+          "modes": {
+            "linear": {
+              "cost": "k 个槽只向前写，n 项排队时进出各改一个下标 O(1)，存储 O(k)，额外 O(1)，尾达 k 就拒绝",
+              "start": "三槽排 A、B、C",
+              "turn": "取 A 后尾标仍为 3",
+              "result": "D 被拒，剩 B、C",
+              "meaning": "入队",
+              "trigger": "enqueue(",
+              "anchors": {
+                "cpp.customCode": "        buf_[rear_] = value;",
+                "python.customCode": "        self.buf[self.rear] = val",
+                "cpp.builtinCode": "    q.push(\"任务A\");",
+                "python.builtinCode": "q.append(\"客户1\")"
+              }
+            },
+            "circular": {
+              "cost": "物理 k 槽以计数法可用 k 个，预留法只用 k−1 个。入队取模一次 O(1)，存储 O(k)，额外 O(1)。回退时 C++ 将零单独映到 k−1，避免先加 k 引起有符号溢出。Python 须保证 k 正，限长 deque 满时会挤掉旧值",
+              "start": "计数三槽排 A、B、C",
+              "turn": "取 A 后 D 写入槽 0",
+              "result": "从槽 1 依次取 B、C、D",
+              "meaning": "入队",
+              "trigger": "写入 buf[",
+              "anchors": {
+                "cpp.customCode": "        rear_ = (rear_ + 1) % cap_;",
+                "python.customCode": "        self.rear = (self.rear + 1) % self.cap",
+                "cpp.builtinCode": "        tail_ = (tail_ + 1) % cap_;",
+                "python.builtinCode": "ring.append(10)"
+              }
+            },
+            "linked": {
+              "cost": "n 个节点占 O(n)，另存首尾。非空时尾接一条链接 O(1)，额外 O(1)，不含分配等待",
+              "start": "A 后接 B",
+              "turn": "取 A 后头尾同指 B",
+              "result": "再接 C 得 B、C",
+              "meaning": "入队",
+              "trigger": "旧尾节点",
+              "anchors": {
+                "cpp.customCode": "            rear_->next = node;",
+                "python.customCode": "            self.rear.next = node",
+                "cpp.builtinCode": "    q.push(\"任务A\");",
+                "python.builtinCode": "q.append(\"客户1\")"
+              }
+            }
+          }
+        },
         concept: '队列是线性逻辑结构，约定从队尾入队、从队头出队，先入先出（FIFO）。查看队头不删除元素。FIFO 规定出队顺序，不规定元素必须连续存放。',
         implementations: [
           { name: '顺序数组（下标只向前）', cost: 'O(1) / O(1)', tradeoff: '固定容量，出队不搬移；rear 到数组末尾后无法复用左侧空槽。适合观察假溢出。' },
@@ -1736,10 +1820,10 @@ if __name__ == "__main__":
     return Math.floor(Math.random() * (max - min + 1)) + min;
   }
 
-  function readValue(control, setLog, randomEmpty, int32) {
+  function readValue(control, reject, randomEmpty, int32) {
     if (randomEmpty && control.value === '' && !control.validity?.badInput) return randInt(10, 99);
     var value = CSLab.validator.readInteger(control, int32);
-    if (Number.isNaN(value)) setLog(int32 ? '请输入 32 位有符号整数。' : '请输入安全整数。', '输入无效', 'danger');
+    if (Number.isNaN(value)) reject(int32 ? '请输入 32 位有符号整数。' : '请输入安全整数。', control);
     return value;
   }
 
@@ -1768,6 +1852,7 @@ if __name__ == "__main__":
           '<button id="arrResetBtn" class="btn btn-sm" type="button">重置</button>' +
         '</div>' +
       '</div>' +
+      '<div id="arrError" role="alert" hidden></div>' +
       '<div class="viz-stage" id="arrStage"></div>' +
       '<div class="viz-step-log" id="arrLog"></div>'
     );
@@ -1776,7 +1861,6 @@ if __name__ == "__main__":
     var logEl = host.querySelector('#arrLog');
     var valInput = host.querySelector('#arrVal');
     var idxInput = host.querySelector('#arrIdx');
-
     function setLog(text, comp, tone) {
       logState = { text: text || '', comp: comp || '', tone: tone || '' };
       makeStepBar(logEl, logState.text, logState.comp, logState.tone);
@@ -1828,7 +1912,9 @@ if __name__ == "__main__":
       stage.innerHTML = metrics + '<div class="mem-grid">' + cells.join('') + '</div>' + newBlockHtml;
     }
 
+    var reject = CSLab.createFeedback(host, host.querySelector('#arrError'));
     var runner = helpers.createRunner({
+      clearError: reject.clear,
       commands: host.querySelectorAll('#arrPushBtn, #arrInsBtn, #arrDelBtn, #arrAccBtn, #arrRandBtn'),
       onReset: function () { host.querySelector('#arrResetBtn').click(); },
       capture: function () {
@@ -1860,10 +1946,6 @@ if __name__ == "__main__":
     async function growIfNeeded(tok) {
       if (arr.length < cap) return true;
       var newCap = Math.min(cap * 2, 16);
-      if (cap >= 16) {
-        setLog('演示上限为 16 槽位，请先删除元素或重置。', '上限提示', 'warn');
-        return false;
-      }
       var nextBase = baseAddr === 0x1000 ? 0x2000 : 0x1000;
       newBlock = { cap: newCap, baseAddr: nextBase, items: [], activeIdx: -1 };
       setLog('容量已满 (size == capacity == ' + cap + ')！向操作系统申请 2 倍连续内存 (' + newCap + ' 格) 并准备搬迁...', '扩容 O(n)', 'warn');
@@ -1891,7 +1973,8 @@ if __name__ == "__main__":
 
     host.querySelector('#arrPushBtn').addEventListener('click', function () {
       if (runner.isLocked()) return;
-      var val = readValue(valInput, setLog, true, true);
+      if (arr.length >= 16) return reject('演示上限为 16 槽位，请先删除元素或重置。', valInput);
+      var val = readValue(valInput, reject, true, true);
       if (Number.isNaN(val)) return;
       runner.run(async function (tok) {
         clearHighlights();
@@ -1913,10 +1996,11 @@ if __name__ == "__main__":
       if (runner.isLocked()) return;
       var idx = CSLab.validator.readInteger(idxInput);
       if (isNaN(idx) || idx < 0 || idx > arr.length) {
-        setLog('插入下标必须在 0 ~ ' + arr.length + ' 之间！', '参数校验', 'danger');
+        reject('插入下标必须在 0 ~ ' + arr.length + ' 之间！', idxInput);
         return;
       }
-      var val = readValue(valInput, setLog, true, true);
+      if (arr.length >= 16) return reject('演示上限为 16 槽位，请先删除元素或重置。', valInput);
+      var val = readValue(valInput, reject, true, true);
       if (Number.isNaN(val)) return;
       runner.run(async function (tok) {
         clearHighlights();
@@ -1948,11 +2032,11 @@ if __name__ == "__main__":
       if (runner.isLocked()) return;
       var idx = CSLab.validator.readInteger(idxInput);
       if (arr.length === 0) {
-        setLog('数组为空，无法删除！', '提示', 'warn');
+        reject('数组为空，无法删除！', idxInput);
         return;
       }
       if (isNaN(idx) || idx < 0 || idx >= arr.length) {
-        setLog('删除下标必须在 0 ~ ' + (arr.length - 1) + ' 之间！', '参数校验', 'danger');
+        reject('删除下标必须在 0 ~ ' + (arr.length - 1) + ' 之间！', idxInput);
         return;
       }
       runner.run(async function (tok) {
@@ -1982,8 +2066,7 @@ if __name__ == "__main__":
       if (runner.isLocked()) return;
       var idx = CSLab.validator.readInteger(idxInput);
       if (isNaN(idx) || idx < 0 || idx >= arr.length) {
-        setLog('访问下标越界！有效范围 0 ~ ' + (arr.length - 1), '越界错误', 'danger');
-        render();
+        reject(arr.length ? '访问下标越界！有效范围 0 ~ ' + (arr.length - 1) : '数组为空，无法访问！', idxInput);
         return;
       }
       runner.recordInstant(function () {
@@ -2106,7 +2189,9 @@ if __name__ == "__main__":
       stage.innerHTML = metrics + chain;
     }
 
+    var reject = CSLab.createFeedback(host);
     var runner = helpers.createRunner({
+      clearError: reject.clear,
       capture: function () {
         return {
           addrCounter: addrCounter,
@@ -2127,7 +2212,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#sllHeadBtn').addEventListener('click', function () {
-      var val = readValue(valIn, setLog, true);
+      var val = readValue(valIn, reject, true);
       if (Number.isNaN(val)) return;
       runner.recordInstant(function () {
         var node = { val: val, addr: allocAddr() };
@@ -2140,7 +2225,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#sllTailBtn').addEventListener('click', function () {
-      var val = readValue(valIn, setLog, true);
+      var val = readValue(valIn, reject, true);
       if (Number.isNaN(val)) return;
       runner.run(async function (tok) {
         for (var i = 0; i < nodes.length; i++) {
@@ -2163,10 +2248,10 @@ if __name__ == "__main__":
       if (runner.isLocked()) return;
       var idx = CSLab.validator.readInteger(idxIn);
       if (isNaN(idx) || idx < 0 || idx > nodes.length) {
-        setLog('插入位置范围：0 ~ ' + nodes.length, '越界', 'danger');
+        reject('插入位置范围：0 ~ ' + nodes.length, idxIn);
         return;
       }
-      var val = readValue(valIn, setLog, true);
+      var val = readValue(valIn, reject, true);
       if (Number.isNaN(val)) return;
       runner.run(async function (tok) {
         for (var i = 0; i < idx; i++) {
@@ -2186,8 +2271,11 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#sllDelBtn').addEventListener('click', function () {
-      var target = readValue(valIn, setLog, false);
-      if (isNaN(target) || !nodes.length) return;
+      var target = readValue(valIn, reject, false);
+      if (isNaN(target)) return;
+      if (!nodes.some(function (node) { return node.val === target; })) {
+        return reject(nodes.length ? '未找到值为 ' + target + ' 的节点，无法删除。' : '链表为空，无法删除。', valIn);
+      }
       runner.run(async function (tok) {
         var foundAt = -1;
         for (var i = 0; i < nodes.length; i++) {
@@ -2201,12 +2289,6 @@ if __name__ == "__main__":
             break;
           }
         }
-        if (foundAt < 0) {
-          highlightIdx = -1;
-          setLog('遍历到 NULL，未找到值为 ' + target + ' 的节点。', '未找到', 'warn');
-          render();
-          return;
-        }
         nodes.splice(foundAt, 1);
         highlightIdx = -1;
         setLog('令前驱节点跳过目标并直接连向 target.next，释放该节点内存。', '删除完成', 'success');
@@ -2215,7 +2297,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#sllFindBtn').addEventListener('click', function () {
-      var target = readValue(valIn, setLog, false);
+      var target = readValue(valIn, reject, false);
       if (isNaN(target)) return;
       runner.run(async function (tok) {
         for (var i = 0; i < nodes.length; i++) {
@@ -2296,8 +2378,9 @@ if __name__ == "__main__":
     var logEl = host.querySelector('#dllLog');
     var valIn = host.querySelector('#dllVal');
 
-    function setLog(text, comp, tone) {
-      logState = { text: text || '', comp: comp || '', tone: tone || '' };
+    function setLog(text, comp, tone, action) {
+      logState = { text: text || '', comp: comp || '', tone: tone || '', action: action || '' };
+      logEl.dataset.action = logState.action;
       makeStepBar(logEl, logState.text, logState.comp, logState.tone);
     }
 
@@ -2337,7 +2420,9 @@ if __name__ == "__main__":
       stage.innerHTML = metrics + html;
     }
 
+    var reject = CSLab.createFeedback(host);
     var runner = helpers.createRunner({
+      clearError: reject.clear,
       capture: function () {
         return {
           addrSeq: addrSeq,
@@ -2352,69 +2437,67 @@ if __name__ == "__main__":
         nodes = s.nodes;
         activeIdx = s.activeIdx;
         activeTone = s.activeTone;
-        setLog(s.logState.text, s.logState.comp, s.logState.tone);
+        setLog(s.logState.text, s.logState.comp, s.logState.tone, s.logState.action);
         render();
       }
     });
 
     host.querySelector('#dllHeadBtn').addEventListener('click', function () {
-      var val = readValue(valIn, setLog, true);
+      var val = readValue(valIn, reject, true);
       if (Number.isNaN(val)) return;
       runner.recordInstant(function () {
         nodes.unshift({ val: val, addr: nextAddr() });
         activeIdx = 0;
         activeTone = 'found';
-        setLog('头插 ' + val + '：新节点 next 连向旧 HEAD，旧 HEAD.prev 连回新节点，更新 HEAD。', 'O(1)', 'success');
+        setLog('头插 ' + val + '：新节点 next 连向旧 HEAD，旧 HEAD.prev 连回新节点，更新 HEAD。', 'O(1)', 'success', 'head');
         render();
       });
     });
 
     host.querySelector('#dllTailBtn').addEventListener('click', function () {
-      var val = readValue(valIn, setLog, true);
+      var val = readValue(valIn, reject, true);
       if (Number.isNaN(val)) return;
       runner.recordInstant(function () {
         nodes.push({ val: val, addr: nextAddr() });
         activeIdx = nodes.length - 1;
         activeTone = 'found';
-        setLog('因为有 TAIL 指针直达尾部，无需像单链表那样从头遍历，直接 O(1) 完成尾插！', '尾插 O(1)', 'success');
+        setLog('因为有 TAIL 指针直达尾部，无需像单链表那样从头遍历，直接 O(1) 完成尾插！', '尾插 O(1)', 'success', 'tail');
         render();
       });
     });
 
     host.querySelector('#dllDelBtn').addEventListener('click', function () {
-      var target = readValue(valIn, setLog, false);
-      if (isNaN(target) || !nodes.length) return;
+      var target = readValue(valIn, reject, false);
+      if (isNaN(target)) return;
+      if (!nodes.some(function (node) { return node.val === target; })) {
+        return reject(nodes.length ? '未找到值为 ' + target + ' 的节点，无法删除。' : '链表为空，无法删除。', valIn);
+      }
       runner.run(async function (tok) {
         var found = -1;
         for (var i = 0; i < nodes.length; i++) {
           activeIdx = i;
           activeTone = nodes[i].val === target ? 'danger' : 'active';
-          setLog('比对节点 ' + nodes[i].addr + ' (val=' + nodes[i].val + ')...', '定位节点');
+          setLog('比对节点 ' + nodes[i].addr + ' (val=' + nodes[i].val + ')...', '定位节点', '', 'find');
           render();
           if (!(await runner.sleep(280, tok))) return;
           if (nodes[i].val === target) { found = i; break; }
         }
-        if (found < 0) {
-          activeIdx = -1;
-          setLog('未找到值为 ' + target + ' 的节点。', '未命中', 'warn');
-          render();
-          return;
-        }
         nodes.splice(found, 1);
         activeIdx = -1;
-        setLog('摘除节点时同时改写前驱的 next 与后继的 prev；若已知该节点指针可直接 O(1) 删除！', '删除完成', 'success');
+        setLog('摘除节点时同时改写前驱的 next 与后继的 prev；若已知该节点指针可直接 O(1) 删除！', '删除完成', 'success', 'remove');
         render();
       });
     });
 
     host.querySelector('#dllFwdBtn').addEventListener('click', function () {
+      if (!nodes.length) return reject('链表为空，无法遍历。');
       runner.run(async function (tok) {
         var path = [];
         for (var i = 0; i < nodes.length; i++) {
           activeIdx = i;
           activeTone = 'active';
           path.push(nodes[i].val);
-          setLog('沿 next 正向遍历：' + path.join(' → '), '正向 O(n)');
+          setLog('沿 next 正向遍历：' + path.join(' → '), '正向 O(n)', '', 'forward');
           render();
           if (!(await runner.sleep(340, tok))) return;
         }
@@ -2424,13 +2507,14 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#dllBwdBtn').addEventListener('click', function () {
+      if (!nodes.length) return reject('链表为空，无法遍历。');
       runner.run(async function (tok) {
         var path = [];
         for (var i = nodes.length - 1; i >= 0; i--) {
           activeIdx = i;
           activeTone = 'found';
           path.push(nodes[i].val);
-          setLog('从 TAIL 出发沿 prev 反向穿梭：' + path.join(' → '), '反向 O(n)', 'success');
+          setLog('从 TAIL 出发沿 prev 反向穿梭：' + path.join(' → '), '反向 O(n)', 'success', 'backward');
           render();
           if (!(await runner.sleep(340, tok))) return;
         }
@@ -2490,7 +2574,10 @@ if __name__ == "__main__":
       output.textContent = log;
     }
 
+    var reject = CSLab.createFeedback(host);
     var runner = helpers.createRunner({
+      clearError: reject.clear,
+      commands: host.querySelectorAll('#linkedStackPush,#linkedStackPop,#linkedStackPeek'),
       capture: function () { return { values: valuesFromTop(), log: log }; },
       restore: function (snapshot) { restoreValues(snapshot.values); log = snapshot.log; render(); }
     });
@@ -2506,8 +2593,7 @@ if __name__ == "__main__":
     host.querySelector('#linkedStackPush').addEventListener('click', function () {
       var value = input.value.trim();
       if (!value || valuesFromTop().length >= 8) {
-        log = value ? '演示最多显示 8 个节点。' : '先输入一个值。';
-        render();
+        reject(value ? '演示最多显示 8 个节点。' : '先输入一个值。', input);
         return;
       }
       runner.recordInstant(function () {
@@ -2518,7 +2604,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#linkedStackPop').addEventListener('click', function () {
-      if (!top) { log = '空栈，无法出栈。'; render(); return; }
+      if (!top) return reject('空栈，无法出栈。');
       runner.recordInstant(function () {
         var value = top.value;
         top = top.next;
@@ -2528,8 +2614,11 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#linkedStackPeek').addEventListener('click', function () {
-      log = top ? '栈顶是 ' + top.value + '，查看不会删除节点。' : '空栈，没有栈顶。';
-      render();
+      if (!top) return reject('空栈，没有栈顶。');
+      runner.recordInstant(function () {
+        log = '栈顶是 ' + top.value + '，查看不会删除节点。';
+        render();
+      });
     });
     host.querySelector('#linkedStackReset').addEventListener('click', reset);
     reset();
@@ -2624,7 +2713,9 @@ if __name__ == "__main__":
       );
     }
 
+    var reject = CSLab.createFeedback(host);
     var runner = helpers.createRunner({
+      clearError: reject.clear,
       capture: function () {
         return {
           stack: stack,
@@ -2643,11 +2734,8 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#stkPushBtn').addEventListener('click', function () {
+      if (stack.length >= 8) return reject('演示栈上限为 8 个元素，请先弹出部分元素。', valIn);
       var v = valIn.value.trim() || String(randInt(10, 99));
-      if (stack.length >= 8) {
-        setLog('演示栈上限为 8 个元素，请先弹出部分元素。', '上限', 'warn');
-        return;
-      }
       runner.recordInstant(function () {
         matchPresetInfo = '';
         stack.push(v);
@@ -2659,7 +2747,7 @@ if __name__ == "__main__":
 
     host.querySelector('#stkPopBtn').addEventListener('click', function () {
       if (!stack.length) {
-        setLog('栈已空（Stack Underflow），无法继续出栈！', '空栈错误', 'danger');
+        reject('栈已空（Stack Underflow），无法继续出栈！');
         return;
       }
       runner.recordInstant(function () {
@@ -2673,7 +2761,7 @@ if __name__ == "__main__":
 
     host.querySelector('#stkPeekBtn').addEventListener('click', function () {
       if (!stack.length) {
-        setLog('栈为空，无栈顶元素可查看。', '空栈', 'warn');
+        reject('栈为空，无栈顶元素可查看。');
         return;
       }
       runner.recordInstant(function () {
@@ -2834,7 +2922,9 @@ if __name__ == "__main__":
       }
     }
 
+    var reject = CSLab.createFeedback(host);
     var runner = helpers.createRunner({
+      clearError: reject.clear,
       capture: function () {
         return {
           buf: buf,
@@ -2865,18 +2955,12 @@ if __name__ == "__main__":
     }
 
     host.querySelector('#qEnqBtn').addEventListener('click', function () {
+      if (rear >= CAP) {
+        return reject(front ? '发生【假溢出】！前面有 ' + front + ' 个空位，但 rear 已达数组右边界 ' + CAP + '，无法继续入队。' :
+          '队列已真满（容量 6 全部占用）。', valIn);
+      }
       var val = valIn.value.trim() || 'X';
       runner.recordInstant(function () {
-        if (rear >= CAP) {
-          if (front > 0) {
-            setLog('发生【假溢出】！数组前面明明还有 ' + front + ' 个空位，但 rear 已达数组右边界 ' + CAP + ' 无法继续入队！', '假溢出缺陷', 'danger');
-            render(true);
-          } else {
-            setLog('队列已真满（容量 6 全部占用）。', '队满', 'warn');
-            render(false);
-          }
-          return;
-        }
         buf[rear] = val;
         rear += 1;
         nextValSuggestion();
@@ -2887,8 +2971,7 @@ if __name__ == "__main__":
 
     host.querySelector('#qDeqBtn').addEventListener('click', function () {
       if (front === rear) {
-        setLog('队列为空，无法出队。', '空队', 'warn');
-        render(false);
+        reject('队列为空，无法出队。');
         return;
       }
       runner.recordInstant(function () {
@@ -2901,12 +2984,9 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#qPeekBtn').addEventListener('click', function () {
+      if (front === rear) return reject('队列为空，无法查看队头。');
       runner.recordInstant(function () {
-        if (front === rear) {
-          setLog('队列为空。', '空队', 'warn');
-        } else {
-          setLog('当前队头元素为 ' + buf[front] + '（下标 front=' + front + '）。', 'O(1)', 'success');
-        }
+        setLog('当前队头元素为 ' + buf[front] + '（下标 front=' + front + '）。', 'O(1)', 'success');
       });
     });
 
@@ -3066,7 +3146,9 @@ if __name__ == "__main__":
       );
     }
 
+    var reject = CSLab.createFeedback(host);
     var runner = helpers.createRunner({
+      clearError: reject.clear,
       capture: function () {
         return {
           buf: buf,
@@ -3090,10 +3172,10 @@ if __name__ == "__main__":
 
     host.querySelector('#cqEnqBtn').addEventListener('click', function () {
       if (size === CAP) {
-        setLog('循环队列已真满（size == 8）！请先出队腾出空间。', '队满', 'danger');
+        reject('循环队列已真满（size == 8）！请先出队腾出空间。', valIn);
         return;
       }
-      var val = readValue(valIn, setLog, true);
+      var val = readValue(valIn, reject, true);
       if (Number.isNaN(val)) return;
       runner.recordInstant(function () {
         var writeIdx = rear;
@@ -3109,7 +3191,7 @@ if __name__ == "__main__":
 
     host.querySelector('#cqDeqBtn').addEventListener('click', function () {
       if (size === 0) {
-        setLog('循环队列为空，无法出队。', '空队', 'warn');
+        reject('循环队列为空，无法出队。');
         return;
       }
       runner.recordInstant(function () {
@@ -3126,7 +3208,7 @@ if __name__ == "__main__":
 
     host.querySelector('#cqPeekBtn').addEventListener('click', function () {
       if (size === 0) {
-        setLog('循环队列为空。', '空队', 'warn');
+        reject('循环队列为空。');
         return;
       }
       runner.recordInstant(function () {
@@ -3224,14 +3306,17 @@ if __name__ == "__main__":
       output.textContent = log;
     }
 
+    var reject = CSLab.createFeedback(host);
     var runner = helpers.createRunner({
+      clearError: reject.clear,
+      commands: host.querySelectorAll('#linkedQueueEnq,#linkedQueueDeq,#linkedQueuePeek'),
       capture: function () { return { values: items(), log: log }; },
       restore: function (s) { refill(s.values); log = s.log; render(); }
     });
 
     host.querySelector('#linkedQueueEnq').addEventListener('click', function () {
       var value = input.value.trim();
-      if (!value) { log = '先输入一个值。'; render(); return; }
+      if (!value) return reject('先输入一个值。', input);
       runner.recordInstant(function () {
         var wasEmpty = !front;
         append(value);
@@ -3241,7 +3326,7 @@ if __name__ == "__main__":
       });
     });
     host.querySelector('#linkedQueueDeq').addEventListener('click', function () {
-      if (!front) { log = '队列为空，不能出队。'; render(); return; }
+      if (!front) return reject('队列为空，不能出队。');
       runner.recordInstant(function () {
         var value = front.value;
         front = front.next;
@@ -3251,8 +3336,11 @@ if __name__ == "__main__":
       });
     });
     host.querySelector('#linkedQueuePeek').addEventListener('click', function () {
-      log = front ? '队头是 ' + front.value + '，查看不会删除节点。' : '队列为空，没有队头。';
-      render();
+      if (!front) return reject('队列为空，没有队头。');
+      runner.recordInstant(function () {
+        log = '队头是 ' + front.value + '，查看不会删除节点。';
+        render();
+      });
     });
     host.querySelector('#linkedQueueReset').addEventListener('click', function () {
       runner.start();
@@ -3362,7 +3450,9 @@ if __name__ == "__main__":
       );
     }
 
+    var reject = CSLab.createFeedback(host);
     var runner = helpers.createRunner({
+      clearError: reject.clear,
       capture: function () {
         return {
           buf: buf,
@@ -3385,8 +3475,8 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#dqPushFrontBtn').addEventListener('click', function () {
-      if (size === CAP) { setLog('双端队列已满 (capacity=8)！', '队满', 'danger'); return; }
-      var val = readValue(valIn, setLog, true);
+      if (size === CAP) { reject('双端队列已满 (capacity=8)！', valIn); return; }
+      var val = readValue(valIn, reject, true);
       if (Number.isNaN(val)) return;
       runner.recordInstant(function () {
         var oldF = front;
@@ -3400,8 +3490,8 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#dqPushBackBtn').addEventListener('click', function () {
-      if (size === CAP) { setLog('双端队列已满 (capacity=8)！', '队满', 'danger'); return; }
-      var val = readValue(valIn, setLog, true);
+      if (size === CAP) { reject('双端队列已满 (capacity=8)！', valIn); return; }
+      var val = readValue(valIn, reject, true);
       if (Number.isNaN(val)) return;
       runner.recordInstant(function () {
         var writeIdx = rear;
@@ -3415,7 +3505,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#dqPopFrontBtn').addEventListener('click', function () {
-      if (size === 0) { setLog('双端队列为空！', '空队', 'warn'); return; }
+      if (size === 0) { reject('双端队列为空！'); return; }
       runner.recordInstant(function () {
         var oldF = front;
         var val = buf[oldF];
@@ -3429,7 +3519,7 @@ if __name__ == "__main__":
     });
 
     host.querySelector('#dqPopBackBtn').addEventListener('click', function () {
-      if (size === 0) { setLog('双端队列为空！', '空队', 'warn'); return; }
+      if (size === 0) { reject('双端队列为空！'); return; }
       runner.recordInstant(function () {
         rear = (rear - 1 + CAP) % CAP;
         var val = buf[rear];
