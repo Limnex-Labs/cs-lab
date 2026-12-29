@@ -443,7 +443,7 @@ if __name__ == "__main__":
         ],
         builtinCode:
 `#include <cassert>
-#include <iterator>
+#include <algorithm>
 #include <iostream>
 #include <list>
 
@@ -452,9 +452,11 @@ int main() {
     lst.push_front(5);              // [5, 10, 20, 30]
     lst.push_back(40);              // [5, 10, 20, 30, 40]
 
-    auto it = std::next(lst.begin(), 2); // 指向 20
+    auto it = std::find(lst.begin(), lst.end(), 20); // 先按值定位
     lst.erase(it);                  // O(1) 原地摘除 20 -> [5, 10, 30, 40]
 
+    for (int value : lst) std::cout << value << " ";
+    std::cout << std::endl;
     for (auto rit = lst.rbegin(); rit != lst.rend(); ++rit) {
         std::cout << *rit << " ";   // 反向遍历: 40 30 10 5
     }
@@ -540,7 +542,14 @@ int main() {
     DNode* middle = list.insertAfter(left, 20);
     assert(middle->val == 20 && middle->prev == left && right->prev == middle);
 
-    list.removeNode(middle);
+    int forward = 0, backward = 0;
+    for (auto p = left; p->next; p = p->next) forward = forward * 100 + p->val;
+    for (auto p = right; p->prev; p = p->prev) backward = backward * 100 + p->val;
+    assert(forward == 102030 && backward == 302010);
+
+    auto match = left;
+    while (match->next && match->val != 20) match = match->next;
+    list.removeNode(match);
     assert(left->next == right && right->prev == left);
     return 0;
 }`
@@ -559,9 +568,16 @@ int main() {
 
 # Python 标准库 OrderedDict 底层就是“哈希表 + 双向链表”
 cache = OrderedDict()
-cache["a"] = 1
 cache["b"] = 2
-cache["c"] = 3
+cache["a"] = 1
+cache.move_to_end("a", last=False)  # 新键先加入，再移到表头
+cache.setdefault("c", 3)  # 新键直接追加在末尾
+cache["d"] = 4
+key = next(k for k, v in cache.items() if v == 4)
+cache.pop(key)
+forward = list(cache.values())
+backward = list(reversed(cache.values()))
+assert forward == [1, 2, 3] and backward == [3, 2, 1]
 
 # 访问 "a" 后将其 O(1) 移动到链表末尾（代表最近使用）
 cache.move_to_end("a")
@@ -622,7 +638,21 @@ if __name__ == "__main__":
     right = nodes.push_back(30)
     assert left.next is right and right.prev is left
 
-    nodes.remove_node(left)
+    forward, backward = [], []
+    p = nodes.head.next
+    while p is not nodes.tail:
+        forward.append(p.val)
+        p = p.next
+    p = nodes.tail.prev
+    while p is not nodes.head:
+        backward.append(p.val)
+        p = p.prev
+    assert forward == [10, 30] and backward == [30, 10]
+
+    match = nodes.head.next
+    while match is not nodes.tail and match.val != 10:
+        match = match.next
+    nodes.remove_node(match)
     assert nodes.head.next is right and right.prev is nodes.head
     assert right.next is nodes.tail and nodes.tail.prev is right`
       },
@@ -1822,6 +1852,7 @@ if __name__ == "__main__":
           '<button id="arrResetBtn" class="btn btn-sm" type="button">重置</button>' +
         '</div>' +
       '</div>' +
+      '<div id="arrError" role="alert" hidden></div>' +
       '<div class="viz-stage" id="arrStage"></div>' +
       '<div class="viz-step-log" id="arrLog"></div>'
     );
@@ -1830,8 +1861,32 @@ if __name__ == "__main__":
     var logEl = host.querySelector('#arrLog');
     var valInput = host.querySelector('#arrVal');
     var idxInput = host.querySelector('#arrIdx');
+    var error = host.querySelector('#arrError');
+
+    // 拒绝输入不进入步骤历史，也不改写上一帧的说明。
+    function clearError() {
+      error.hidden = true;
+      error.textContent = '';
+      [idxInput, valInput].forEach(function (input) {
+        input.removeAttribute('aria-invalid');
+        input.removeAttribute('aria-describedby');
+      });
+    }
+
+    function reject(input, message) {
+      clearError();
+      error.hidden = false;
+      error.textContent = message;
+      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('aria-describedby', 'arrError');
+    }
+
+    function readArrayValue() {
+      return readValue(valInput, function (message) { reject(valInput, message); }, true, true);
+    }
 
     function setLog(text, comp, tone) {
+      clearError();
       logState = { text: text || '', comp: comp || '', tone: tone || '' };
       makeStepBar(logEl, logState.text, logState.comp, logState.tone);
     }
@@ -1945,7 +2000,7 @@ if __name__ == "__main__":
 
     host.querySelector('#arrPushBtn').addEventListener('click', function () {
       if (runner.isLocked()) return;
-      var val = readValue(valInput, setLog, true, true);
+      var val = readArrayValue();
       if (Number.isNaN(val)) return;
       runner.run(async function (tok) {
         clearHighlights();
@@ -1967,10 +2022,10 @@ if __name__ == "__main__":
       if (runner.isLocked()) return;
       var idx = CSLab.validator.readInteger(idxInput);
       if (isNaN(idx) || idx < 0 || idx > arr.length) {
-        setLog('插入下标必须在 0 ~ ' + arr.length + ' 之间！', '参数校验', 'danger');
+        reject(idxInput, '插入下标必须在 0 ~ ' + arr.length + ' 之间！');
         return;
       }
-      var val = readValue(valInput, setLog, true, true);
+      var val = readArrayValue();
       if (Number.isNaN(val)) return;
       runner.run(async function (tok) {
         clearHighlights();
@@ -2002,11 +2057,11 @@ if __name__ == "__main__":
       if (runner.isLocked()) return;
       var idx = CSLab.validator.readInteger(idxInput);
       if (arr.length === 0) {
-        setLog('数组为空，无法删除！', '提示', 'warn');
+        reject(idxInput, '数组为空，无法删除！');
         return;
       }
       if (isNaN(idx) || idx < 0 || idx >= arr.length) {
-        setLog('删除下标必须在 0 ~ ' + (arr.length - 1) + ' 之间！', '参数校验', 'danger');
+        reject(idxInput, '删除下标必须在 0 ~ ' + (arr.length - 1) + ' 之间！');
         return;
       }
       runner.run(async function (tok) {
@@ -2036,8 +2091,7 @@ if __name__ == "__main__":
       if (runner.isLocked()) return;
       var idx = CSLab.validator.readInteger(idxInput);
       if (isNaN(idx) || idx < 0 || idx >= arr.length) {
-        setLog('访问下标越界！有效范围 0 ~ ' + (arr.length - 1), '越界错误', 'danger');
-        render();
+        reject(idxInput, arr.length ? '访问下标越界！有效范围 0 ~ ' + (arr.length - 1) : '数组为空，无法访问！');
         return;
       }
       runner.recordInstant(function () {
@@ -2350,8 +2404,9 @@ if __name__ == "__main__":
     var logEl = host.querySelector('#dllLog');
     var valIn = host.querySelector('#dllVal');
 
-    function setLog(text, comp, tone) {
-      logState = { text: text || '', comp: comp || '', tone: tone || '' };
+    function setLog(text, comp, tone, action) {
+      logState = { text: text || '', comp: comp || '', tone: tone || '', action: action || '' };
+      logEl.dataset.action = logState.action;
       makeStepBar(logEl, logState.text, logState.comp, logState.tone);
     }
 
@@ -2406,7 +2461,7 @@ if __name__ == "__main__":
         nodes = s.nodes;
         activeIdx = s.activeIdx;
         activeTone = s.activeTone;
-        setLog(s.logState.text, s.logState.comp, s.logState.tone);
+        setLog(s.logState.text, s.logState.comp, s.logState.tone, s.logState.action);
         render();
       }
     });
@@ -2418,7 +2473,7 @@ if __name__ == "__main__":
         nodes.unshift({ val: val, addr: nextAddr() });
         activeIdx = 0;
         activeTone = 'found';
-        setLog('头插 ' + val + '：新节点 next 连向旧 HEAD，旧 HEAD.prev 连回新节点，更新 HEAD。', 'O(1)', 'success');
+        setLog('头插 ' + val + '：新节点 next 连向旧 HEAD，旧 HEAD.prev 连回新节点，更新 HEAD。', 'O(1)', 'success', 'head');
         render();
       });
     });
@@ -2430,7 +2485,7 @@ if __name__ == "__main__":
         nodes.push({ val: val, addr: nextAddr() });
         activeIdx = nodes.length - 1;
         activeTone = 'found';
-        setLog('因为有 TAIL 指针直达尾部，无需像单链表那样从头遍历，直接 O(1) 完成尾插！', '尾插 O(1)', 'success');
+        setLog('因为有 TAIL 指针直达尾部，无需像单链表那样从头遍历，直接 O(1) 完成尾插！', '尾插 O(1)', 'success', 'tail');
         render();
       });
     });
@@ -2443,7 +2498,7 @@ if __name__ == "__main__":
         for (var i = 0; i < nodes.length; i++) {
           activeIdx = i;
           activeTone = nodes[i].val === target ? 'danger' : 'active';
-          setLog('比对节点 ' + nodes[i].addr + ' (val=' + nodes[i].val + ')...', '定位节点');
+          setLog('比对节点 ' + nodes[i].addr + ' (val=' + nodes[i].val + ')...', '定位节点', '', 'find');
           render();
           if (!(await runner.sleep(280, tok))) return;
           if (nodes[i].val === target) { found = i; break; }
@@ -2456,7 +2511,7 @@ if __name__ == "__main__":
         }
         nodes.splice(found, 1);
         activeIdx = -1;
-        setLog('摘除节点时同时改写前驱的 next 与后继的 prev；若已知该节点指针可直接 O(1) 删除！', '删除完成', 'success');
+        setLog('摘除节点时同时改写前驱的 next 与后继的 prev；若已知该节点指针可直接 O(1) 删除！', '删除完成', 'success', 'remove');
         render();
       });
     });
@@ -2468,7 +2523,7 @@ if __name__ == "__main__":
           activeIdx = i;
           activeTone = 'active';
           path.push(nodes[i].val);
-          setLog('沿 next 正向遍历：' + path.join(' → '), '正向 O(n)');
+          setLog('沿 next 正向遍历：' + path.join(' → '), '正向 O(n)', '', 'forward');
           render();
           if (!(await runner.sleep(340, tok))) return;
         }
@@ -2484,7 +2539,7 @@ if __name__ == "__main__":
           activeIdx = i;
           activeTone = 'found';
           path.push(nodes[i].val);
-          setLog('从 TAIL 出发沿 prev 反向穿梭：' + path.join(' → '), '反向 O(n)', 'success');
+          setLog('从 TAIL 出发沿 prev 反向穿梭：' + path.join(' → '), '反向 O(n)', 'success', 'backward');
           render();
           if (!(await runner.sleep(340, tok))) return;
         }

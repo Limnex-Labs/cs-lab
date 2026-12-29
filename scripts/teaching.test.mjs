@@ -1,4 +1,6 @@
 import test from 'node:test';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {loadSandbox} from './lib/sandbox-loader.mjs';
 import {auditLessons} from './lib/audit-lessons.mjs';
@@ -70,6 +72,35 @@ test('V02 记忆化 W(4) 首次入栈不可省略',()=>{
   assert.match(tape.frames.at(-1).explanation,/得到 8/);
   for(const type of ['delete','replace','skip'])assert.throws(()=>challenge(data,r,g,tape,type,2),/memo-stairs.*2/);
 });
+test('严格 CLI 逐项拒绝错误课程事实、递归对象和跳过的核验',()=>{
+  const script=fileURLToPath(new URL('./review-mutations.mjs',import.meta.url));
+  for(const [type,field] of Object.entries({
+    cost:'cost',start:'start',meaning:'meaning',
+    body:'解说正文调用对象',node:'naiveTree root.0 节点 label',
+    textFacts:'缺失 解说',stateFacts:'缺失 画面'
+  })){
+    const {status,stdout,stderr}=spawnSync(process.execPath,[script,type],{encoding:'utf8'});
+    assert.equal(status,1,type+' '+stdout+stderr);
+    const location=type===field?'T01/default':'T43/memo/memo-stairs';
+    const line=stdout.split('\n').find(s=>s.includes(location)&&s.includes(field));
+    assert.ok(line,type+' '+stdout+stderr);
+    if(type!==field)assert.match(line,/原索引 2 新索引 2/);
+    if(['body','node'].includes(type))assert.match(line,/期望 "W\(4\)" 实际 "W\(999\)"/);
+  }
+});
+
+test('选择排序确认最小值，区间合并说明费用来源与后续决策',()=>{
+  for(const [code,mode,preset,i,terms] of [
+    ['T17','selection','mixed',8,['最小值','有序前缀','下一趟']],
+    ['T46','default','merge-boundary',7,['左右两段','共 5','所有切法']]
+  ]){
+    const r=routes.find(r=>r.code===code&&r.mode===mode);
+    const g=groups(r).find(g=>g.key.endsWith('/'+preset));
+    const text=run(r,g).frames[i].explanation;
+    for(const term of terms)assert.ok(text.includes(term),g.key+' '+i+' '+text);
+  }
+});
+
 test('V02 非默认模式、错序、截断与检查器异常不被原有全量计数掩盖',()=>{
   const r=routes.find(r=>r.mode==='hoare'),g=groups(r)[0],tape=run(r,g);
   for(const type of ['line','swap','generic','end'])assert.throws(()=>challenge(data,r,g,tape,type,2),/hoare/);

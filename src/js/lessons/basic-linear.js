@@ -135,13 +135,60 @@
             "start": "10 与 30 互接",
             "turn": "中间放入 20，修好两侧链接",
             "result": "倒序为 30、20、10",
-            "meaning": "接好后继的前驱，Python 容器仅演示次序",
-            "trigger": "插入",
+            "meaning": "把新节点放在表头",
+            "trigger": "head",
             "anchors": {
-              "cpp.customCode": "        node->next->prev = cur;",
-              "python.customCode": "        right.prev = node",
-              "cpp.builtinCode": "    lst.push_back(40);              // [5, 10, 20, 30, 40]",
-              "python.builtinCode": "# 访问 \"a\" 后将其 O(1) 移动到链表末尾（代表最近使用）"
+              "cpp.customCode": "    DNode* left = list.pushFront(10);",
+              "python.customCode": "    left = nodes.push_front(10)",
+              "cpp.builtinCode": "    lst.push_front(5);              // [5, 10, 20, 30]",
+              "python.builtinCode": "cache.move_to_end(\"a\", last=False)  # 新键先加入，再移到表头"
+            },
+            "actions": {
+              "tail": {
+                "meaning": "把新节点追加到表尾",
+                "anchors": {
+                  "cpp.customCode": "    DNode* right = list.pushBack(30);",
+                  "python.customCode": "    right = nodes.push_back(30)",
+                  "cpp.builtinCode": "    lst.push_back(40);              // [5, 10, 20, 30, 40]",
+                  "python.builtinCode": "cache.setdefault(\"c\", 3)  # 新键直接追加在末尾"
+                }
+              },
+              "find": {
+                "meaning": "从表头按值定位",
+                "anchors": {
+                  "cpp.customCode": "    while (match->next && match->val != 20) match = match->next;",
+                  "python.customCode": "    while match is not nodes.tail and match.val != 10:",
+                  "cpp.builtinCode": "    auto it = std::find(lst.begin(), lst.end(), 20); // 先按值定位",
+                  "python.builtinCode": "key = next(k for k, v in cache.items() if v == 4)"
+                }
+              },
+              "remove": {
+                "meaning": "摘除已定位的节点",
+                "anchors": {
+                  "cpp.customCode": "    list.removeNode(match);",
+                  "python.customCode": "    nodes.remove_node(match)",
+                  "cpp.builtinCode": "    lst.erase(it);                  // O(1) 原地摘除 20 -> [5, 10, 30, 40]",
+                  "python.builtinCode": "cache.pop(key)"
+                }
+              },
+              "forward": {
+                "meaning": "从头到尾依次访问",
+                "anchors": {
+                  "cpp.customCode": "    for (auto p = left; p->next; p = p->next) forward = forward * 100 + p->val;",
+                  "python.customCode": "        p = p.next",
+                  "cpp.builtinCode": "    for (int value : lst) std::cout << value << \" \";",
+                  "python.builtinCode": "forward = list(cache.values())"
+                }
+              },
+              "backward": {
+                "meaning": "从尾到头依次访问",
+                "anchors": {
+                  "cpp.customCode": "    for (auto p = right; p->prev; p = p->prev) backward = backward * 100 + p->val;",
+                  "python.customCode": "        p = p.prev",
+                  "cpp.builtinCode": "    for (auto rit = lst.rbegin(); rit != lst.rend(); ++rit) {",
+                  "python.builtinCode": "backward = list(reversed(cache.values()))"
+                }
+              }
             }
           }
         }

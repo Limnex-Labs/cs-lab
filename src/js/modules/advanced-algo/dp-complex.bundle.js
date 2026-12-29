@@ -176,7 +176,10 @@
             l, r, k, sum, formula: `dp[${l}][${k}] + dp[${k + 1}][${r}] + ${sum} = ${addition}`
           });
           dp[l][r] = Math.min(previous, candidate);
-          show(5, candidate < previous ? `用费用 ${candidate} 更新当前区间的最小值。` : `候选费用 ${candidate} 未降低当前最小费用。`, {
+          const choice = previous === Infinity ? '这是首个切法，先记下这笔费用' :
+            candidate < previous ? `比原来的 ${previous} 更省，改用这个切法` : `没有低于 ${previous}，保留原方案`;
+          const next = k + 1 < r ? '继续试下一个切分点' : '所有切法都已比较，较长区间可以直接使用这个最小值';
+          show(5, `左右两段先花 ${a} 和 ${b}，最后合并再花 ${sum}，共 ${candidate}。${choice}。${next}。`, {
             l, r, k, sum, tone: candidate < previous ? 'success' : 'info',
             formula: `${target} = min(${previous === Infinity ? '∞' : previous}, ${candidate}) = ${dp[l][r]}`
           });

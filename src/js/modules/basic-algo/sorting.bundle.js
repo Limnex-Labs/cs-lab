@@ -208,7 +208,7 @@ int main() {
         }
       }
       if (min !== i) log.exchange(i, min, { i, min }, i, items.length - 1);
-      log.progress(`将下标 ${i} 纳入有序前缀。`, i + 1, items.length - 1);
+      log.progress(`已比较完下标 ${i} 到 ${items.length - 1} 的所有候选，最小值 ${items[i].value} 已放在下标 ${i}。${i + 2 < items.length ? `有序前缀再长一位，下一趟从下标 ${i + 1} 开始选。` : "只剩最后一项，它已在正确位置。"}`, i + 1, items.length - 1);
     }
     log.finish();
   }

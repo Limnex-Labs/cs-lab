@@ -829,6 +829,7 @@
         layout.hidden = false;
         stageHost.hidden = false;
         pseudo.setLines(tape.pseudoCode || []);
+        if (host.dataset) host.dataset.operation = input.operation || '';
         player.loadTape(tape);
         status.textContent = tape.truncated ? '达到步骤上限，已截断演示。' : '';
         if (player.getState().playMode === 'auto') player.play();

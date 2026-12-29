@@ -2097,7 +2097,8 @@ body.expanded-workspace .workspace { margin-left: 0; }
 .workspace { padding: 16px 20px 48px; overflow-wrap: anywhere; }
 .experiment-title h1 { font-size: 24px; margin: 0; }
 .experiment-title h1 span { color: var(--primary); font: 700 16px var(--font-mono); }
-.experiment-title p { color: var(--text-secondary); margin: 4px 0 8px; }
+.experiment-title p { color: var(--text-secondary); margin: 4px 0; }
+.experiment-title p, #stepDetail p { font-size: 16px; line-height: 1.6; }
 #topicTrail { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 #topicTrail > * { margin: 0; padding: 0; }
 #topicTrail .topic-trail nav { display: none; }

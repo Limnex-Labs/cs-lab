@@ -398,16 +398,18 @@ export function reference(code, mode, x) {
       if(mode==='memo'){
         const letter=x.problem==='fib'?'F':'W', cache=new Map(),stack=[];
         let calls=0;
-        function visit(k,memo){
-          stack.push(letter+'('+k+')');
-          if(!memo||!cache.has(k))emit(memo?4:2,{朴素调用:memo?calls:++calls},{stack:[...stack]});
+        function visit(k,memo,path=[]){
+          const label=letter+'('+k+')';
+          stack.push(label);
+          const call={tree:memo?'memoTree':'naiveTree',path,label};
+          if(!memo||!cache.has(k))emit(memo?4:2,{朴素调用:memo?calls:++calls},{stack:[...stack],call});
           if(memo&&cache.has(k)){
-            emit(5,{}, {stack:[...stack],word:'下标 '+k+' 已有值 '+cache.get(k)});
+            emit(5,{}, {stack:[...stack],call,word:'下标 '+k+' 已有值 '+cache.get(k)});
             stack.pop();return cache.get(k);
           }
-          const answer=k<=1?(k||Number(letter==='W')):visit(k-1,memo)+visit(k-2,memo);
+          const answer=k<=1?(k||Number(letter==='W')):visit(k-1,memo,[...path,0])+visit(k-2,memo,[...path,1]);
           if(memo)cache.set(k,answer);
-          emit(memo?6:3);stack.pop();return answer;
+          emit(memo?6:3,{}, {call,answer});stack.pop();return answer;
         }
         const expected=visit(x.n,false);visit(x.n,true);emit(7,{朴素调用:calls},{word:'均得到 '+expected});
       }else if(x.grid){

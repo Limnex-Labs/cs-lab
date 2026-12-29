@@ -21,7 +21,7 @@ export function groups(route) {
   ];
 }
 
-function stateFacts(frame,expect) {
+function stateFacts(frame,expect,fields) {
   const vars=variables(frame);
   for(const [name,value] of Object.entries(expect.vars))equal(vars[name],String(value),'状态 '+name);
   if(expect.matrix)equal(frame.stageState.matrix.cells.map(row=>row.map(c=>String(c.text))),expect.matrix,'最短距离矩阵');
@@ -37,6 +37,13 @@ function stateFacts(frame,expect) {
     for(const pair of pairs)equal(expect.matching.edges.some(e=>json(e)===json(pair)),true,'不存在的匹配边 '+pair);
     for(const i of [0,1])equal(new Set(pairs.map(p=>p[i])).size,Number(vars.匹配对数),'匹配互斥');
   }
+  if(expect.call){
+    const {tree,path,label}=expect.call;
+    const node=path.reduce((parent,i)=>parent?.children?.[i],frame.stageState[tree]);
+    const target=tree+' root'+path.map(i=>'.'+i).join('');
+    equal(node?.label,label,target+' 节点 label');
+    equal(node?.colorRole,'active',target+' 当前节点');
+  }
   if(expect.stack)equal(frame.auxState.stack,expect.stack,'调用栈');
   if(expect.array)equal(frame.stageState.main.items.map(i=>i.value),expect.array,'主数组');
   if(expect.sequence)equal(frame.stageState.sequence.items.map(i=>i.value),expect.sequence,'递推表');
@@ -45,11 +52,18 @@ function stateFacts(frame,expect) {
     const value=vars['dist['+node.label+']'];
     if(value!==undefined&&node.badge?.includes('d='))equal(node.badge.split('d=')[1],value,'图上距离 '+node.label);
   }
+  fields?.push('画面');
 }
 
-function textFacts(frame,before,expect,next,pseudo) {
+function textFacts(frame,before,expect,next,pseudo,fields) {
   const text=frame.explanation, prev=variables(before), current=variables(frame);
   if(!text?.trim()||!frame.detail?.includes(pseudo[(next||expect).line-1]))throw Error('解说去向或停止条件错误');
+  if(expect.call){
+    // 只读动作句，绝不从同帧的栈顶尾注补足正文对象。
+    const sentence=text.split('。',1)[0];
+    equal(sentence.match(/[FW]\(\d+\)/)?.[0],expect.call.label,'解说正文调用对象');
+    if(expect.answer!==undefined)equal(sentence.match(/(?:结果 |返回 )(\d+)/)?.[1],String(expect.answer),'解说正文返回值');
+  }
   if(expect.word&&!text.includes(expect.word))throw Error('解说缺少 '+expect.word+' 实际 '+text);
   if(!before&&!frame.detail.includes('初始输入'))throw Error('缺少初态');
   if(!next&&!frame.detail.includes('停止条件'))throw Error('缺少终态');
@@ -64,6 +78,7 @@ function textFacts(frame,before,expect,next,pseudo) {
   if(!text.endsWith(' '+facts+'。'))throw Error('解说前后值 期望 '+facts+' 实际 '+text);
   const log=frame.auxState.logs?.at(-1)?.text;
   if(log&&!text.startsWith(log)&&!text.startsWith('跳过 '))throw Error('动作与日志不符 '+log);
+  fields.push('解说');
 }
 
 function checkDecision(frame,[index,line,word,vars],back) {
@@ -100,11 +115,15 @@ export function auditGroup(route,group,tape,options={}) {
         checkDecision(f,decision,back);
         branch.push(key);
       }
+      const fields=[];
       equal(f.activePseudoLines,[expect.line],'活动行');
-      stateFacts(f,expect);
-      textFacts(f,frames[i-1],expect,expected[i+1],tape.pseudoCode);
+      fields.push('活动行');
+      stateFacts(f,expect,fields);
+      textFacts(f,frames[i-1],expect,expected[i+1],tape.pseudoCode,fields);
       equal(f.occurrence,ordinal,'动作次序');
-      const record={key,index:i,line:expect.line,ordinal,vars:variables(f),text:f.explanation,fields:['活动行','画面','解说','转移']};
+      fields.push('转移');
+      verifyKeys(['活动行','画面','解说','转移'],fields,'断言漏检或重复');
+      const record={key,index:i,line:expect.line,ordinal,vars:variables(f),text:f.explanation,fields};
       const old=mandatory.find(t=>t[0]===i);
       if(old){
         equal(mapping.filter(t=>t[0]===i),[old],'短帧映射');

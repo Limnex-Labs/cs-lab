@@ -490,15 +490,20 @@
     }
     grid.querySelectorAll('[data-source]').forEach(function (box) {
       var note = box.querySelector('.source-link');
-      var ref = route?.anchors[box.dataset.source];
       var line = step?.dataset.line;
-      var hit = Boolean(message && ref && (line ? route.trigger === line : message.includes(route.trigger)));
+      var action = line ? step.dataset.operation : step?.querySelector('[data-action]')?.dataset.action;
+      var variant = route?.actions?.[action];
+      var source = variant || route;
+      var ref = source?.anchors[box.dataset.source];
+      var matches = line ? route?.trigger === line :
+        route?.actions ? Boolean(variant || action === route.trigger) : message.includes(route?.trigger);
+      var hit = Boolean(message && ref && matches);
       box.querySelectorAll('.current-line').forEach(function (el) { el.classList.remove('current-line'); });
-      if (!ref) { note.textContent = ''; return; }
+      if (!ref) { note.textContent = route?.difference || ''; return; }
       var i = Array.from(box.querySelectorAll('.source-line')).findIndex(function (el) { return el.textContent === ref; });
       if (hit && i >= 0) box.querySelectorAll('.source-line')[i].classList.add('current-line');
       var kind = box.dataset.source.endsWith('builtinCode') ? '公开用法，库内步骤不可见' : '原理实现';
-      note.textContent = (hit ? '当前对应' : '画面分步与示例粒度不同，供对照') + ' · ' + route.meaning +
+      note.textContent = (hit ? '当前对应' : '画面分步与示例粒度不同，供对照') + ' · ' + source.meaning +
         '（' + kind + (i >= 0 ? '，第 ' + (i + 1) + ' 行' : '') + '）';
     });
   }

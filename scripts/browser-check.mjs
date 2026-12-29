@@ -540,7 +540,7 @@ async function timers() {
 }
 
 // 按冻结清单识别主图，避免把同页辅助数组和矩阵当成演示主体。
-async function inspectLayout(rows, theme, mutation, decisions) {
+async function inspectLayout(rows, theme, mutation, decisions, fault) {
   CSLab.setTheme(theme);
   CSLab.setPlayMode('step');
   const errors = [], results = [], presets = [], samples = [], branches = [];
@@ -549,9 +549,9 @@ async function inspectLayout(rows, theme, mutation, decisions) {
   const style = el => getComputedStyle(el);
   const visible = el => el.getClientRects().length > 0 && style(el).visibility !== 'hidden';
   const hit = (el,x,y) => el.contains(document.elementFromPoint(x,y));
-  function typography(el, prose=false) {
+  function typography(el, prose=false, label='') {
     const s=style(el),size=parseFloat(s.fontSize);
-    check(size>=(prose?16:14) && parseFloat(s.lineHeight)>=size*(prose?1.6:1.4),el.outerHTML.slice(0,50)+' 字号或行高不足');
+    check(size>=(prose?16:14) && parseFloat(s.lineHeight)>=size*(prose?1.6:1.4),label+' '+el.outerHTML.slice(0,50)+' 字号或行高不足 '+size+' / '+s.lineHeight);
     const rgb=value=>value.match(/[\d.]+/g).map(Number);
     const lum=values=>values.slice(0,3).reduce((sum,c,i)=>{
       const v=c/255;
@@ -619,25 +619,59 @@ async function inspectLayout(rows, theme, mutation, decisions) {
         right=Math.min(right,b.left+p.clientLeft+p.clientWidth);
       }
     }
-    if (mutation===key) {
+    if (mutation===key && fault.startsWith('--cover')) {
       const aux=host.querySelector(code==='T32'?'.viz-matrix':'.viz-array[aria-label*="输出"]');
       check(aux && visible(aux) && rect(aux).top>=r.bottom-1,label+' 缺少独立辅助图');
       const cover=document.createElement('div');
       cover.style.cssText='position:fixed;background:black;z-index:200;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px';
+      if(fault==='--cover-none')cover.style.pointerEvents='none';
       document.body.append(cover);
     }
     const content=$('#workspace').clientWidth-parseFloat(style($('#workspace')).paddingInlineStart)*2;
     let height=0, run=0;
-    for(let y=Math.ceil(top);y<Math.floor(bottom);y++) {
-      const seen=[.25,.5,.75].some(t=>hit(el,left+(right-left)*t,y));
-      run=seen?run+1:0;
-      height=Math.max(height,run);
+    // 只在采样期间让相交的不透明层参与命中。由 Edge 按层叠上下文、z-index 和
+    // 同层绘制顺序排列几何命中，避免把可穿透的遮罩或位于主图背后的色块判断反了。
+    const layers=new Set(), restore=[];
+    let data;
+    try {
+      for(const layer of document.body.querySelectorAll('*')){
+        if(el.contains(layer)||layer.contains(el))continue;
+        const b=rect(layer);
+        if(b.right<=left||b.left>=right||b.bottom<=top||b.top>=bottom)continue;
+        const s=style(layer);
+        if(!visible(layer)||!s.backgroundColor.startsWith('rgb('))continue;
+        let p=layer;
+        while(p && style(p).opacity==='1')p=p.parentElement;
+        if(p)continue;
+        layers.add(layer);
+        if(s.pointerEvents==='none'){
+          restore.push([layer,layer.getAttribute('style')]);
+          layer.style.setProperty('pointer-events','auto','important');
+        }
+      }
+      function painted(x,y){
+        for(const box of document.elementsFromPoint(x,y)){
+          if(el.contains(box))return true;
+          if(layers.has(box))return false;
+        }
+        return false;
+      }
+      for(let y=Math.ceil(top);y<Math.floor(bottom);y++) {
+        const seen=[.25,.5,.75].some(t=>painted(left+(right-left)*t,y));
+        run=seen?run+1:0;
+        height=Math.max(height,run);
+      }
+      data=[...el.querySelectorAll('text,li,td,strong,.mem-val,span,button,div')].some(e=>{
+        if (!e.textContent.trim() || e.children.length || !visible(e)) return false;
+        const b=rect(e),x=(b.left+b.right)/2,y=(b.top+b.bottom)/2;
+        return x>=left && x<=right && y>=top && y<=bottom && painted(x,y);
+      });
+    } finally {
+      for(const [layer,css] of restore){
+        if(css===null)layer.removeAttribute('style');
+        else layer.setAttribute('style',css);
+      }
     }
-    const data=[...el.querySelectorAll('text,li,td,strong,.mem-val,span,button,div')].some(e=>{
-      if (!e.textContent.trim() || e.children.length || !visible(e)) return false;
-      const b=rect(e),x=(b.left+b.right)/2,y=(b.top+b.bottom)/2;
-      return x>=left && x<=right && y>=top && y<=bottom && hit(el,x,y);
-    });
     initial();
     check(height>=160 && right-left>=content*(innerWidth>=1200?.6:.85) && data,
       label+' cursor='+cursor+' 可见高度='+height+' 宽度='+(right-left)+'/'+content+' 数据命中='+data+' 遮挡或尺寸不足 '+JSON.stringify(r));
@@ -654,7 +688,20 @@ async function inspectLayout(rows, theme, mutation, decisions) {
       if (!$('#readTabs').hidden) $('#'+tab+'Tab').click();
       overflow(key+' '+tab);
       if (tab==='lesson') {
-        typography($('.guided-lesson p'),true);
+        const detail=$('#stepDetail');
+        if(!actions){
+          check(visible(detail)&&!detail.open,label+' 依据未折叠或不可见');
+          detail.querySelector('summary').click();
+          check(detail.open,label+' 依据未展开');
+          overflow(key+' 展开依据');
+        }
+        for(const selector of ['.guided-lesson p','.experiment-title p',...(!actions?['#stepDetail p']:[])]){
+          const p=$(selector);
+          check(p&&visible(p)&&p.textContent.trim(),label+' 不可见 '+selector);
+          if(mutation===key && selector===(fault==='--detail'?'#stepDetail p':fault==='--title'?'.experiment-title p':''))p.style.fontSize='14px';
+          typography(p,true,label+' '+selector);
+        }
+        if(!actions)detail.querySelector('summary').click();
         typography($('#stepNextBtn'));
         typography($('#lessonTab'));
       } else {
@@ -942,10 +989,46 @@ async function operations(rows,mutation) {
       const actual=mutation==='history'?'已删除 27':read();
       check(actual.includes('左移')&&actual.includes('63'),key+' 删除下标 1 回退日志 '+actual);
       CSLab.stepNext();await tick();
-      const last=read();
-      $('#arrIdx').value='99';$('#arrDelBtn').click();await tick();
-      check(read()===last&&log().textContent.includes('必须'),key+' 拒绝后原解释丢失');
-      $('#arrResetBtn').click();await tick();$('#arrIdx').value='1';
+      const input=$('#arrIdx'), error=$('#arrError');
+      const capture=()=>JSON.stringify([snap(),log().innerHTML,CSLab.getRunnerState()]);
+      const last=capture();
+      check(CSLab.getRunnerState().cursor===4&&CSLab.getRunnerState().total===5,key+' 删除历史不完整');
+      for(const [id,word] of [['arrAccBtn','访问下标越界'],['arrDelBtn','删除下标必须']]){
+        input.value='99';$('#'+id).click();await tick();
+        if(mutation===id)$('#currentStep').textContent=error.textContent;
+        check(capture()===last,key+' '+id+' 拒绝后原解释或历史丢失');
+        check(error.getClientRects().length&&error.textContent.includes(word)&&error.getAttribute('role')==='alert'&&
+          input.getAttribute('aria-invalid')==='true'&&input.getAttribute('aria-describedby')===error.id,key+' '+id+' 错误提示未关联');
+      }
+      CSLab.stepPrev();await tick();
+      check(read().includes('左移')&&read().includes('63'),key+' 拒绝后历史丢失');
+      CSLab.stepNext();await tick();
+      check(capture()===last,key+' 拒绝后重放不一致');
+      for(const action of ['arrAccBtn','arrResetBtn']){
+        input.value='99';$('#arrDelBtn').click();await tick();
+        input.value='1';$('#'+action).click();await tick();
+        check(error.hidden&&!error.textContent&&!input.hasAttribute('aria-invalid')&&!input.hasAttribute('aria-describedby'),key+' '+action+' 未清错');
+      }
+    }
+    function checkListSource(text,tag){
+      const match=[
+        [/^头插 /,[8,7,70,43]], [/因为有 TAIL/,[9,8,71,44]],
+        [/比对节点/,[11,10,81,59]], [/摘除节点时/,[12,11,82,61]],
+        [/沿 next 正向/,[14,12,76,51]], [/从 TAIL 出发沿 prev/,[16,13,77,55]]
+      ].find(([pattern])=>pattern.test(text));
+      if(!$('#readTabs').hidden)$('#sourceTab').click();
+      $('[data-code-lang="both"]').click();
+      for(const [offset,impl] of [[0,'primary'],[2,'secondary']]){
+        $('[data-code-impl="'+impl+'"]').click();
+        for(const [j,lang] of ['cpp','python'].entries()){
+          const box=$('[data-source^="'+lang+'."]');
+          const expected=match?.[1][offset+j]||0;
+          const active=box.querySelector('.current-line');
+          if(mutation==='dll'&&expected===7)active?.classList.remove('current-line');
+          const line=[...box.querySelectorAll('.source-line')].findIndex(el=>el.classList.contains('current-line'))+1;
+          check(line===expected&&(!expected||!/^\s*(#|\/\/)/.test(active.textContent)),tag+' '+lang+' '+impl+' 应高亮 '+expected+' 实际 '+line);
+        }
+      }
     }
     async function exercise(button,name){
       const tag=key+' '+name;
@@ -958,6 +1041,7 @@ async function operations(rows,mutation) {
       function record(i){
         const message=log()?.textContent;
         check(message&&message===read(),tag+' 第 '+i+' 步日志滞后 '+message+' / '+read());
+        if(r.code==='T03')checkListSource(message,tag+' 第 '+i+' 步');
         const item=snap();
         check(item[1]!==undefined,tag+' 主图缺失');
         traces.push(item);
@@ -1039,7 +1123,7 @@ async function operations(rows,mutation) {
   return JSON.stringify(results);
 }
 
-async function sourceChecks(cases){
+async function sourceChecks(cases,mutation){
   const errors=[];
   for(const [key,id,mode,pid,i,line] of cases){
     await go(id,mode==='default'?null:mode);
@@ -1054,8 +1138,21 @@ async function sourceChecks(cases){
     const snap=$('#currentStep').textContent;
     for(const lang of ['both','python','cpp']){
       pick('lang',lang);
+      const tag=key+'/'+pid+' 步 '+i+' '+lang;
+      const capacity=key==='T24/answer';
+      if(mutation==='answer'&&capacity)$('.source-line').classList.add('current-line');
+      if(mutation==='reverse'&&pid==='reverse-odd')$('.current-line')?.classList.remove('current-line');
       const active=[...document.querySelectorAll('.current-line')];
-      if(active.length!==(lang==='both'?2:1)||active.some(el=>!el.textContent.trim()))errors.push(key+' '+lang+' 锚点 '+active.length);
+      if(active.length!==(capacity?0:lang==='both'?2:1)||active.some(el=>!el.textContent.trim()))errors.push(tag+' 锚点 '+active.length);
+      if(capacity&&[...document.querySelectorAll('.source-link')].some(el=>!el.textContent.includes('没有模拟装运天数或收缩运力上界')))errors.push(tag+' 库示例未说明差异');
+      if(key==='T22/opposite'){
+        for(const el of active){
+          const reverse=pid==='reverse-odd';
+          const cpp=el.closest('[data-source]').dataset.source.startsWith('cpp');
+          const want=reverse?(cpp?'std::swap(a[l], a[r]);':'a[l], a[r] = a[r], a[l]'):'a[l] + a[r]';
+          if(!el.textContent.includes(want))errors.push(tag+' 应高亮 '+want);
+        }
+      }
       if(snap!==$('#currentStep').textContent)errors.push(key+' 切语言丢步');
     }
     pick('lang','both');
@@ -1063,6 +1160,9 @@ async function sourceChecks(cases){
       pick('impl','secondary');
       const count=document.querySelectorAll('.current-line').length;
       if(count!==document.querySelectorAll('[data-source]').length)errors.push(key+' 切实现仍有错误定位');
+      if(key==='T24/answer'&&(pid!=='answer-typical'||i!==2||count!==2||
+        !$('.current-line')?.textContent.includes('used <= days')||
+        !$('[data-source="python.customCode"] .current-line')?.textContent.includes('if used <= days:')))errors.push(key+' 运力上界分支错位');
       pick('impl','primary');
     }
     CSLab.seekTo(0);
@@ -1074,7 +1174,7 @@ async function sourceChecks(cases){
     }
   }
   check(!errors.length,errors.join('、'));
-  return '双语与活动行 '+cases.length+' 个算法模式';
+  return '双语与活动行 '+new Set(cases.map(c=>c[0])).size+' 个算法模式，'+cases.length+' 个案例';
 }
 
 async function codeChecks(){
@@ -1087,7 +1187,9 @@ async function codeChecks(){
     }
     throw Error(key+' 找不到代码动作');
   });
-  await evaluate(sourceChecks,cases);
+  const reverse=routes.find(r=>r.code==='T22'&&r.mode==='opposite');
+  cases.push(['T22/opposite',reverse.id,reverse.mode,'reverse-odd',1,2]);
+  await evaluate(sourceChecks,cases,process.argv[3]);
 }
 
 async function operationChecks(mutation){
@@ -1098,7 +1200,8 @@ async function operationChecks(mutation){
   console.log('数据结构路由',report.length,'操作',report.reduce((s,r)=>s+r.done.length,0),'快照核查',report.reduce((s,r)=>s+r.total,0));
 }
 
-async function matrix(mutation) {
+async function matrix(mutation, fault='') {
+  const failures=[];
   const sizes=[[1440,900],[1280,800],[768,1024],[390,844]];
   const completed=[];
   const rows=mutation?routes.filter(r=>r.code+'/'+r.mode===mutation):routes;
@@ -1106,16 +1209,24 @@ async function matrix(mutation) {
   for (const [w,h] of sizes) for (const theme of ['light','dark']) {
     await viewport(w,h);
     await reloadLab();
-    const report=JSON.parse(await evaluate(inspectLayout,rows,theme,mutation,decisions));
+    let report;
+    try {
+      report=JSON.parse(await evaluate(inspectLayout,rows,theme,mutation,decisions,fault));
+    } catch(error) {
+      if(!mutation)throw error;
+      failures.push(error.message.split('\n')[0]);
+      continue;
+    }
     const key=r=>r.code+'/'+r.mode;
     verifyKeys(rows.map(key),report.results.map(r=>r[0]),'路由');
     verifyKeys(rows.flatMap(r=>r.presets?.map(([p])=>key(r)+'/'+p)||[]),report.presets,'预设');
     verifyKeys(rows.filter(r=>r.sample).flatMap(r=>[r.sample,...(r.supplements||[])].map((_,i)=>key(r)+'/custom-'+String(i+1).padStart(2,'0'))),report.samples,'自定义');
-    verifyKeys(Object.keys(decisions).map(k=>k.slice(0,-2)+'custom-'+k.slice(-2)),report.branches,'可见决策');
+    verifyKeys(Object.keys(decisions).filter(k=>!mutation||k.startsWith(mutation+'/')).map(k=>k.slice(0,-2)+'custom-'+k.slice(-2)),report.branches,'可见决策');
     completed.push(report.viewport.join('x')+'/'+report.theme);
   }
+  if(failures.length)throw Error(failures.join('\n'));
   verifyKeys([[1440,900],[1280,800],[768,1024],[390,844]].flatMap(s=>['light','dark'].map(t=>s.join('x')+'/'+t)),completed,'视口主题');
-  console.log('Edge',completed,'各 90 路由、222 预设、59 自定义及 30 补样');
+  console.log('Edge',completed,mutation?'定向检查 '+mutation:'各 90 路由、222 预设、59 自定义及 30 补样');
 }
 
 try {
@@ -1123,7 +1234,7 @@ try {
   if(process.argv[2]==='--source') {await evaluate(setup);await codeChecks();}
   else if(process.argv[2]==='--operations') {await evaluate(setup);await operationChecks(process.argv[3]);}
   else if (process.argv[2]==='--responsive') await responsiveChecks();
-  else if (process.argv[2]==='--cover' || process.argv[2]==='--layout') await matrix(process.argv[3]);
+  else if (['--cover','--cover-none','--layout','--title','--detail'].includes(process.argv[2])) await matrix(process.argv[3],process.argv[2]);
   else {
   await evaluate(setup);
   await evaluate(scriptAttributes);

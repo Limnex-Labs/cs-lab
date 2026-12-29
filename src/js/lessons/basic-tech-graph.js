@@ -96,11 +96,20 @@
             "start": "[1,4,7] 找 11",
             "turn": "1+7 偏小，排除 1",
             "result": "4+7 命中下标 1、2",
-            "meaning": "比较端点和，反转操作另用交换",
+            "meaning": "比较两端元素之和与目标值",
             "trigger": "2",
             "anchors": {
               "cpp.templateCode": "        const auto sum = a[l] + a[r];",
               "python.templateCode": "        total = a[l] + a[r]"
+            },
+            "actions": {
+              "reverse": {
+                "meaning": "交换左右端点的元素",
+                "anchors": {
+                  "cpp.templateCode": "        std::swap(a[l], a[r]);",
+                  "python.templateCode": "        a[l], a[r] = a[r], a[l]"
+                }
+              }
             }
           },
           "fast-slow": {
@@ -276,13 +285,12 @@
             "start": "[2,4,3] 两天运完，下界 4 上界 9",
             "turn": "运力 5 需三天，6 可前两件同送",
             "result": "最小运力为 6",
-            "meaning": "可行时降低上界，库仅展示有序数据查找",
+            "meaning": "运力可行，保留当前上界候选并继续向下试探",
             "trigger": "3",
+            "difference": "库示例只查有序数组，没有模拟装运天数或收缩运力上界。请切换到底层手写实现查看该分支。",
             "anchors": {
               "cpp.customCode": "        if (used <= days) r = mid;",
-              "python.customCode": "        if used <= days:",
-              "cpp.builtinCode": "    const auto lo = std::lower_bound(a.begin(), a.end(), 2);",
-              "python.builtinCode": "    return bisect_left(a, x), bisect_right(a, x)"
+              "python.customCode": "        if used <= days:"
             }
           }
         }

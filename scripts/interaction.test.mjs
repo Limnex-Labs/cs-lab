@@ -47,6 +47,9 @@ function mount(id, mode) {
     return controls[selector] ??= {
       addEventListener(type, fn) { this['on' + type] = fn; },
       click() { if (!this.disabled) this.onclick(); },
+      dataset: {},
+      setAttribute(key, value) { this[key] = value; },
+      removeAttribute(key) { delete this[key]; },
       querySelector: el, appendChild() {}, querySelectorAll: () => [], replaceChildren() {}, style: {}, validity: {}, value: '',
       get valueAsNumber() { return Number(this.value); },
     };
@@ -362,8 +365,17 @@ for (const [id, field, commands, mode] of [
         assert.equal(m.state().total > 0, valid, command + ' ' + raw);
         if (!valid) {
           assert.equal(draws, 0);
-          assert.ok(after.logState.text && after.logState.text !== before.logState.text);
-          assert.deepEqual({ ...after, logState: null }, { ...before, logState: null });
+          if (id === 'array') {
+            assert.deepEqual(after, before);
+            const error = m.el('#arrError');
+            assert.equal(error.hidden, false);
+            assert.match(error.textContent, /32 位有符号整数/);
+            assert.equal(input['aria-invalid'], 'true');
+            assert.equal(input['aria-describedby'], 'arrError');
+          } else {
+            assert.ok(after.logState.text && after.logState.text !== before.logState.text);
+            assert.deepEqual({ ...after, logState: null }, { ...before, logState: null });
+          }
         } else if (write) {
           const values = after.arr ?? after.buf ?? after.nodes.map(n => n.val);
           assert.ok(values.includes(raw === '' ? 55 : Number(raw)), command);
@@ -373,6 +385,38 @@ for (const [id, field, commands, mode] of [
     }
   });
 }
+
+test('数组拒绝越界访问和删除时保留完整快照与历史，合法操作和重置清错', async () => {
+  for (const cmd of ['arrAcc','arrDel']) {
+    const m = mount('array'), input = m.el('#arrIdx'), error = m.el('#arrError');
+    m.click('arrDel');
+    await m.finish();
+    const last = [m.snapshot(), m.state()];
+    assert.equal(last[1].cursor, 4);
+    assert.equal(last[1].total, 5);
+    input.value = '99';
+    m.click(cmd);
+    await flush();
+    assert.deepEqual([m.snapshot(), m.state()], last);
+    assert.equal(input['aria-invalid'], 'true');
+    assert.equal(input['aria-describedby'], 'arrError');
+    assert.match(error.textContent, cmd === 'arrAcc' ? /访问下标越界/ : /删除下标必须/);
+    m.app.stepPrev();
+    await flush();
+    assert.match(m.snapshot().logState.text, /63.*左移/);
+    m.app.stepNext();
+    await flush();
+    assert.deepEqual([m.snapshot(), m.state()], last);
+    for (const action of ['arrAcc','arrReset']) {
+      input.value = '99';
+      m.click(cmd);
+      input.value = '1';
+      m.click(action);
+      await flush();
+      assert.ok(error.hidden && !error.textContent && !input['aria-invalid'] && !input['aria-describedby']);
+    }
+  }
+});
 
 test('下标开闭区间与回退中的非法提交', async () => {
   for (const [id, cmd, key] of [['array','arrIns','arrIdx'],['array','arrDel','arrIdx'],['singly-linked-list','sllIns','sllIdx']]) {
